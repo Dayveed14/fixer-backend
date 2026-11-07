@@ -11,8 +11,8 @@ const {
   startRemoteSession,
   getSupportTypes,
   getBookingSlots,
-  createMeetingLink,
 } = require("../controllers/Booking.Controller");
+const { getVideoToken, getCallLink } = require("../controllers/Video.Controller");
 const { paymentFlowLimiter } = require("../middleware/rateLimit");
 const { verifyToken, authorize } = require("../middleware/auth");
 
@@ -44,11 +44,10 @@ router.post(
   startRemoteSession,
 );
 
-router.post(
-  "/:id/meeting",
-  verifyToken,
-  authorize("admin", "technician"),
-  createMeetingLink,
-);
+// In-app video calls (LiveKit): a token to join this booking's call.
+router.post("/:id/video-token", verifyToken, authorize("admin", "technician", "user"), getVideoToken);
+
+// Older app versions ask for a "meeting link": they get the call page.
+router.post("/:id/meeting", verifyToken, authorize("admin", "technician"), getCallLink);
 
 module.exports = router;

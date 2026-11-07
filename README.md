@@ -51,8 +51,10 @@ app.js              Express app: CORS allowlist, JSON limits, CSRF guard,
                     request monitoring, routes, error handler, graceful shutdown
 routes/             One file per area, mounted under /api/<area>
 controllers/        Request handling
+models/             Database queries for newer features (Booking, User, PasswordReset)
 services/           paymentService (Paystack verify/fulfil/webhook), pricingService,
-                    shipmentLifecycle, meetingService (Meet/Jitsi), sessionService,
+                    shipmentLifecycle, videoService (LiveKit), passwordResetService,
+                    sessionService,
                     monitor (alerts), mailService (Resend), aiGuard (FixBot limits)
 middleware/         auth (sessions/roles), rateLimit, upload (+ Cloudinary)
 utils/validate.js   Shared input rules (email, password, lengths, slugs, limits)
@@ -68,9 +70,46 @@ scripts/            db-setup, backup/restore/verify, debug tools
   roles and old sessions after a password change are rejected.
 - `PATCH /api/users/me/password` (any role) checks the current password, signs
   out every other session and emails a security notice.
+- Forgot password: `POST /api/users/forgot-password` emails a one-time link
+  (`APP_URL/reset-password?token=…`, 30 minutes). Only a SHA-256 of the token
+  is stored, the answer is the same whether or not the email has an account,
+  and resetting signs the account out everywhere. See "Forgot password" below.
 - Roles: `user` (customer), `technician`, `admin`. Customers and technicians
   only ever see their own records; admin-only routes use `authorize("admin")`.
 - Browser requests that change data must send `X-Fixer-Client: web` (CSRF guard).
+
+### Video calls (LiveKit)
+
+Video bookings are held inside the web app at `/call/<booking id>` (no outside
+meeting link). The browser asks `POST /api/bookings/:id/video-token`; the
+server checks the caller is the customer, the assigned technician or an admin,
+that the booking is a paid, confirmed video call, and that it's within the
+call window (15 minutes before the slot to 2 hours after; admins any time).
+It then returns a short-lived LiveKit token for room `fixer-booking-<id>`.
+When the technician joins, the customer gets a notification.
+
+Set up: create a project at [cloud.livekit.io](https://cloud.livekit.io)
+(free tier is enough to start), then set `LIVEKIT_URL` (`wss://…livekit.cloud`),
+`LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`. Without them the endpoint answers
+503 "Video calls aren't set up yet". To try it locally:
+`livekit-server --dev` and `LIVEKIT_URL=ws://127.0.0.1:7880`,
+`LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret`.
+
+`POST /api/bookings/:id/meeting` still exists for older app versions and
+returns the call page's address.
+
+### Forgot password
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `POST /api/users/forgot-password` | `{ email }` | Always 200 with the same message |
+| `POST /api/users/reset-password/verify` | `{ token }` | `{ valid, email }` (partly hidden) or 400 `INVALID_LINK` |
+| `POST /api/users/reset-password` | `{ token, password }` | 200, or 400 `INVALID_LINK` / password problem |
+
+Links expire after `PASSWORD_RESET_MINUTES` (30), work once, and a new link
+cancels the previous one. An account gets at most `PASSWORD_RESET_MAX_PER_HOUR`
+(3) emails an hour; requests are also rate-limited per IP. Needs the
+`2026-11-06a_password_resets` migration.
 
 ### Payments (Paystack)
 

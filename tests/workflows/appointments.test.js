@@ -1,15 +1,18 @@
-// Appointments: session type rules, meeting links, completion without an amount.
+// Appointments: session type rules, in-app video calls, completion without an amount.
 const request = require("supertest");
 const { app, db, authHeader } = require("../helpers/testApp");
 const { routeQueries, callsMatching } = require("../helpers/sqlRouter");
 const { generateInviteLink } = require("../../services/meshCentralService");
-const { createVideoMeeting, jitsiMeeting, googleConfigured } = jest.requireActual("../../services/meetingService");
+const { TokenVerifier } = require("livekit-server-sdk");
+const videoService = require("../../services/videoService");
+const createNotification = require("../../services/notificationService");
 
 const TECH = authHeader({ id: 5, role: "technician" });
 
 beforeEach(() => {
   db.__reset();
   generateInviteLink.mockClear();
+  createNotification.mockClear();
 });
 
 describe("start session depends on the call type", () => {
@@ -24,7 +27,7 @@ describe("start session depends on the call type", () => {
 
   it.each([
     ["voice", /call the customer/],
-    ["video", /meeting link/],
+    ["video", /join it from the booking/],
   ])("refuses MeshCentral for a %s call", async (type, message) => {
     db.query.mockResolvedValueOnce([[booking(type)]]);
     const res = await request(app).post("/api/bookings/20/remote-session").set("Authorization", TECH);
@@ -41,58 +44,159 @@ describe("start session depends on the call type", () => {
   });
 });
 
-describe("meeting links for video calls", () => {
-  it("falls back to a Jitsi room when Google isn't configured", async () => {
-    expect(googleConfigured({})).toBe(false);
-    const meeting = await createVideoMeeting({ bookingReference: "#BK1020" }, {});
-    expect(meeting.provider).toBe("jitsi");
-    expect(meeting.url).toMatch(/^https:\/\/meet\.jit\.si\/Fixer-BK1020-[0-9a-f]{10}$/);
-  });
+describe("in-app video calls (LiveKit)", () => {
+  const CUSTOMER = authHeader({ id: 3, role: "user" });
+  const OTHER_CUSTOMER = authHeader({ id: 4, role: "user" });
+  const OTHER_TECH = authHeader({ id: 6, role: "technician" });
+  const ADMIN = authHeader({ id: 1, role: "admin" });
 
-  it("uses Google Meet when configured, and falls back if Google fails", async () => {
-    const env = {
-      GOOGLE_SERVICE_ACCOUNT_EMAIL: "svc@x.iam.gserviceaccount.com",
-      GOOGLE_PRIVATE_KEY: require("crypto").generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }),
-      GOOGLE_CALENDAR_ID: "support@fixerng.app",
-      GOOGLE_IMPERSONATE_USER: "support@fixerng.app",
+  // A video booking that starts five minutes from now (Abuja time).
+  function videoBooking(extra = {}) {
+    const start = new Date(Date.now() + 5 * 60000);
+    const lagos = new Date(start.getTime() + 60 * 60000); // UTC+1
+    return {
+      id: 20,
+      booking_reference: "#BK1020",
+      user_id: 3,
+      technician_id: 5,
+      support_type: "video",
+      status: "confirmed",
+      payment_status: "paid",
+      booking_date: lagos.toISOString().slice(0, 10),
+      booking_time: lagos.toISOString().slice(11, 19),
+      customer_first_name: "Ada",
+      customer_last_name: "Lovelace",
+      technician_first_name: "Tobi",
+      technician_last_name: "Okafor",
+      ...extra,
     };
-    const realFetch = global.fetch;
-    global.fetch = jest
-      .fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "tok" }) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ hangoutLink: "https://meet.google.com/abc-defg-hij" }) });
+  }
 
-    const meeting = await createVideoMeeting({ bookingReference: "#BK1", startsAt: "2026-11-03T10:00:00+01:00", customerEmail: "ada@example.com" }, env);
-    expect(meeting).toEqual({ url: "https://meet.google.com/abc-defg-hij", provider: "google_meet" });
-    const eventBody = JSON.parse(global.fetch.mock.calls[1][1].body);
-    expect(eventBody.conferenceData.createRequest.conferenceSolutionKey.type).toBe("hangoutsMeet");
-    expect(eventBody.attendees).toEqual([{ email: "ada@example.com" }]);
+  const tokenFor = (auth) => request(app).post("/api/bookings/20/video-token").set("Authorization", auth);
+  const verify = (jwt) => new TokenVerifier(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET).verify(jwt);
 
-    global.fetch = jest.fn().mockRejectedValue(new Error("network down"));
-    const err = jest.spyOn(console, "error").mockImplementation(() => {});
-    expect((await createVideoMeeting({ bookingReference: "#BK2" }, env)).provider).toBe("jitsi");
-    err.mockRestore();
-    global.fetch = realFetch;
-  });
+  it("gives the customer a token for this booking's room only", async () => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking()]]]]);
+    const res = await tokenFor(CUSTOMER);
 
-  it("jitsi rooms are unguessable", () => {
-    expect(jitsiMeeting("#BK1").url).not.toBe(jitsiMeeting("#BK1").url);
-  });
-
-  it("staff can (re)create a link for a video booking only", async () => {
-    db.query.mockResolvedValueOnce([[{ id: 20, booking_reference: "#BK1020", support_type: "voice", technician_id: 5 }]]);
-    expect((await request(app).post("/api/bookings/20/meeting").set("Authorization", TECH)).status).toBe(400);
-
-    db.query.mockResolvedValueOnce([[{ id: 20, booking_reference: "#BK1020", support_type: "video", technician_id: 5, booking_date: "2026-11-03", booking_time: "10:00:00" }]]);
-    const res = await request(app).post("/api/bookings/20/meeting").set("Authorization", TECH);
     expect(res.status).toBe(200);
-    expect(res.body.meeting_url).toMatch(/meet\.jit\.si/);
-    expect(callsMatching(db.query, /SET meeting_url = \?/)).toHaveLength(1);
+    expect(res.body).toMatchObject({ url: "wss://fixer-test.livekit.cloud", room: "fixer-booking-20", role: "customer", name: "Ada Lovelace" });
+    const claims = await verify(res.body.token);
+    expect(claims.sub).toBe("customer-3");
+    expect(claims.video).toMatchObject({ room: "fixer-booking-20", roomJoin: true, canPublish: true, canSubscribe: true });
+    expect(claims.video.roomAdmin).toBeFalsy();
+    expect(claims.roomConfig).toBeUndefined(); // works on any LiveKit server version
   });
 
-  it("another technician can't", async () => {
-    db.query.mockResolvedValueOnce([[{ id: 20, support_type: "video", technician_id: 9 }]]);
-    expect((await request(app).post("/api/bookings/20/meeting").set("Authorization", TECH)).status).toBe(403);
+  it("the assigned technician joins and the customer is told (once)", async () => {
+    routeQueries(db.query, [
+      [/FROM bookings/, [[videoBooking()]]],
+      [/FROM notifications/, [[]]],
+      [/INSERT INTO notifications/, [{ insertId: 1 }]],
+    ]);
+    const res = await tokenFor(TECH);
+
+    expect(res.status).toBe(200);
+    expect(res.body.name).toBe("Tobi (Fixer technician)");
+    expect((await verify(res.body.token)).sub).toBe("technician-5");
+    expect(createNotification).toHaveBeenCalledWith(
+      expect.objectContaining({ user_id: 3, role: "customer", type: "video_call", title: "Your technician is in the video call", reference_id: 20 }),
+    );
+  });
+
+  it("doesn't repeat the 'technician joined' notice on every reconnect", async () => {
+    routeQueries(db.query, [
+      [/FROM bookings/, [[videoBooking()]]],
+      [/FROM notifications/, [[{ id: 9 }]]],
+    ]);
+    await tokenFor(TECH);
+    expect(createNotification).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another customer", OTHER_CUSTOMER],
+    ["a technician who isn't assigned", OTHER_TECH],
+  ])("refuses %s", async (_who, auth) => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking()]]]]);
+    const res = await tokenFor(auth);
+    expect(res.status).toBe(403);
+    expect(res.body.token).toBeUndefined();
+  });
+
+  it.each([
+    [{ support_type: "voice" }, 400, "NOT_VIDEO"],
+    [{ status: "cancelled" }, 409, "CANCELLED"],
+    [{ status: "completed" }, 409, "ENDED"],
+    [{ payment_status: "pending" }, 402, "NOT_PAID"],
+  ])("refuses a booking that isn't joinable %j", async (extra, status, code) => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking(extra)]]]]);
+    const res = await tokenFor(CUSTOMER);
+    expect(res.status).toBe(status);
+    expect(res.body.code).toBe(code);
+  });
+
+  it("opens 15 minutes before the slot and says when", async () => {
+    const tomorrowTen = videoBooking({ booking_date: "2099-01-05", booking_time: "10:00:00" });
+    routeQueries(db.query, [[/FROM bookings/, [[tomorrowTen]]]]);
+    const res = await tokenFor(CUSTOMER);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("TOO_EARLY");
+    expect(res.body.message).toMatch(/You can join from 9:45/);
+  });
+
+  it("closes two hours after the start", async () => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking({ booking_date: "2020-01-05", booking_time: "10:00:00" })]]]]);
+    const res = await tokenFor(CUSTOMER);
+    expect(res.body.code).toBe("CALL_CLOSED");
+  });
+
+  it("admins can join any time (support)", async () => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking({ booking_date: "2099-01-05", booking_time: "10:00:00" })]]]]);
+    const res = await tokenFor(ADMIN);
+    expect(res.status).toBe(200);
+    expect(res.body.role).toBe("admin");
+  });
+
+  it("404s for a missing booking and 503s when LiveKit isn't set up", async () => {
+    routeQueries(db.query, [[/FROM bookings/, [[]]]]);
+    expect((await tokenFor(CUSTOMER)).status).toBe(404);
+
+    const saved = process.env.LIVEKIT_API_SECRET;
+    delete process.env.LIVEKIT_API_SECRET;
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking()]]]]);
+    const res = await tokenFor(CUSTOMER);
+    process.env.LIVEKIT_API_SECRET = saved;
+    expect(res.status).toBe(503);
+  });
+
+  it("older app versions asking for a meeting link get the call page", async () => {
+    routeQueries(db.query, [
+      [/FROM bookings/, [[videoBooking()]]],
+      [/UPDATE bookings SET meeting_url/, [{ affectedRows: 1 }]],
+    ]);
+    const res = await request(app).post("/api/bookings/20/meeting").set("Authorization", TECH);
+    expect(res.body).toEqual({ meeting_url: "https://fixerng.app/call/20", provider: "livekit" });
+  });
+
+  it("another technician can't fetch the link", async () => {
+    routeQueries(db.query, [[/FROM bookings/, [[videoBooking()]]]]);
+    const res = await request(app).post("/api/bookings/20/meeting").set("Authorization", OTHER_TECH);
+    expect(res.status).toBe(403);
+  });
+});
+
+describe("video call timing (Abuja time)", () => {
+  it.each([
+    ["2026-11-06", "2026-11-06"],
+    [new Date("2026-11-05T23:00:00Z"), "2026-11-06"], // DB driver in Lagos time
+    [new Date("2026-11-06T00:00:00Z"), "2026-11-06"], // DB driver in UTC
+  ])("reads %s as the booking day %s", (value, day) => expect(videoService.lagosDay(value)).toBe(day));
+
+  it("a 2:00 pm slot opens at 1:45 pm and closes at 4:00 pm Abuja time", () => {
+    const w = videoService.joinWindow({ booking_date: "2026-11-06", booking_time: "14:00:00" }, {});
+    expect(w.start.toISOString()).toBe("2026-11-06T13:00:00.000Z");
+    expect(w.opensAt.toISOString()).toBe("2026-11-06T12:45:00.000Z");
+    expect(w.closesAt.toISOString()).toBe("2026-11-06T15:00:00.000Z");
   });
 });
 

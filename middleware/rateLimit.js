@@ -67,6 +67,29 @@ const passwordLimiter = rateLimit({
   },
 });
 
+// Forgot password: each request can send an email. Per IP; the service
+// also caps links per account (PASSWORD_RESET_MAX_PER_HOUR).
+const forgotPasswordLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  limit: envInt("FORGOT_PASSWORD_RATE_LIMIT", 5),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: "Too many reset requests. Please try again in a little while.",
+  },
+});
+
+// Reset links: stops guessing tokens (they're 256-bit, but still).
+const resetPasswordLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  limit: envInt("RESET_PASSWORD_RATE_LIMIT", 20),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: "Too many attempts. Please try again in a little while.",
+  },
+});
+
 // Registration: stops scripted account creation.
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -104,4 +127,6 @@ module.exports = {
   registerLimiter,
   diagnosisLimiter,
   passwordLimiter,
+  forgotPasswordLimiter,
+  resetPasswordLimiter,
 };

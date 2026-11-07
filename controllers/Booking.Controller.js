@@ -17,7 +17,8 @@ const {
   LEAD_MINUTES,
 } = require("../utils/schedule");
 const escapeHtml = require("../utils/escapeHtml");
-const { createVideoMeeting } = require("../services/meetingService");
+const videoService = require("../services/videoService");
+const Booking = require("../models/Booking.model");
 
 const MAX_ISSUE_LENGTH = 2000;
 const MAX_DEVICE_LENGTH = 60;
@@ -189,26 +190,15 @@ exports.createBooking = async (req, res) => {
     const customerName = `${customer.first_name} ${customer.last_name}`;
     const customerEmail = customer.email;
 
-    // Video calls get their meeting link now, so the customer has it
-    // immediately and the technician just opens it at the session time.
+    // Video calls happen inside Fixer (LiveKit). The booking points at
+    // its call page, so the link in emails and older app versions works.
     let meetingUrl = null;
     if (typeInfo.db === "video") {
+      meetingUrl = videoService.callPageUrl(bookingId);
       try {
-        const meeting = await createVideoMeeting({
-          bookingReference: booking_reference,
-          startsAt: `${booking_date}T${bookingTime}+01:00`,
-          durationMinutes: 30,
-          customerEmail,
-          summary: `Fixer video support ${booking_reference}`,
-        });
-        meetingUrl = meeting.url;
-        await db.query(
-          "UPDATE bookings SET meeting_url = ?, meeting_provider = ? WHERE id = ?",
-          [meeting.url, meeting.provider, bookingId],
-        );
-      } catch (meetingError) {
-        // Staff can create it later from the appointment.
-        console.error("Meeting link not saved:", meetingError.message);
+        await Booking.setVideoCallLink(bookingId, meetingUrl);
+      } catch (linkError) {
+        console.error("Call link not saved:", linkError.message);
       }
     }
 
@@ -266,6 +256,7 @@ exports.createBooking = async (req, res) => {
                   <p><strong>Date:</strong> ${booking_date}</p>
                   <p><strong>Time:</strong> ${timeLabel}</p>
                   <p>We'll assign a technician shortly.</p>
+                  ${meetingUrl ? `<p><strong>Your video call happens right inside Fixer.</strong> At your booked time, open <a href="${meetingUrl}">your call page</a> (it opens 15 minutes before) and allow your camera and microphone.</p>` : ""}
                   <p>Thank you,<br/>Fixer Support</p>
                   `,
         }, "support");
@@ -830,12 +821,12 @@ exports.startRemoteSession = async (req, res) => {
     }
 
     // MeshCentral is only for remote-support bookings. Voice calls are
-    // made by the technician; video calls use the booking's meeting link.
+    // made by the technician; video calls happen in the app's call page.
     if (booking.support_type && booking.support_type !== "remote_desktop") {
       return res.status(400).json({
         message:
           booking.support_type === "video"
-            ? "This is a video call — open its meeting link instead."
+            ? "This is a video call — join it from the booking instead."
             : "This is a voice call — call the customer instead.",
       });
     }
@@ -887,53 +878,3 @@ exports.startRemoteSession = async (req, res) => {
   }
 };
 
-/* ===========================
-   CREATE / REPLACE A VIDEO MEETING LINK (staff)
-   POST /api/bookings/:id/meeting — for video bookings whose link
-   couldn't be created at booking time, or needs replacing.
-=========================== */
-exports.createMeetingLink = async (req, res) => {
-  try {
-    const [[booking]] = await db.query(
-      `SELECT bookings.id, bookings.booking_reference, bookings.support_type,
-              bookings.booking_date, bookings.booking_time, bookings.technician_id,
-              customer.email AS customer_email
-         FROM bookings
-         INNER JOIN users AS customer ON customer.id = bookings.user_id
-        WHERE bookings.id = ?`,
-      [req.params.id],
-    );
-
-    if (!booking) return res.status(404).json({ message: "Booking not found." });
-
-    if (req.user.role === "technician" && booking.technician_id !== req.user.id) {
-      return res.status(403).json({ message: "You are not assigned to this booking." });
-    }
-
-    if (booking.support_type !== "video") {
-      return res.status(400).json({ message: "Only video calls have a meeting link." });
-    }
-
-    const date =
-      booking.booking_date instanceof Date
-        ? booking.booking_date.toISOString().slice(0, 10)
-        : String(booking.booking_date).slice(0, 10);
-
-    const meeting = await createVideoMeeting({
-      bookingReference: booking.booking_reference,
-      startsAt: `${date}T${String(booking.booking_time).slice(0, 8)}+01:00`,
-      durationMinutes: 30,
-      customerEmail: booking.customer_email,
-    });
-
-    await db.query(
-      "UPDATE bookings SET meeting_url = ?, meeting_provider = ? WHERE id = ?",
-      [meeting.url, meeting.provider, booking.id],
-    );
-
-    return res.json({ meeting_url: meeting.url, provider: meeting.provider });
-  } catch (error) {
-    console.error(error);
-    return res.status(500).json({ message: "Internal Server Error" });
-  }
-};

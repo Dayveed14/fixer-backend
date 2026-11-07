@@ -109,6 +109,9 @@ const RECOMMENDED = [
   "CLOUDINARY_API_SECRET",
   "ADMIN_EMAIL",
   "CONTACT_EMAIL_TO",
+  "LIVEKIT_URL",
+  "LIVEKIT_API_KEY",
+  "LIVEKIT_API_SECRET",
 ];
 
 function validateEnv(env = process.env) {

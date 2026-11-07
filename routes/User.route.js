@@ -16,13 +16,25 @@ const {
   deleteUser,
 } = require("../controllers/User.Controller");
 const { verifyToken, authorize } = require("../middleware/auth");
-const { loginLimiter, registerLimiter, passwordLimiter } = require("../middleware/rateLimit");
+const { forgotPassword, verifyResetToken, resetPassword } = require("../controllers/PasswordReset.Controller");
+const {
+  loginLimiter,
+  registerLimiter,
+  passwordLimiter,
+  forgotPasswordLimiter,
+  resetPasswordLimiter,
+} = require("../middleware/rateLimit");
 
 router.post("/register", registerLimiter, registerUser);
 
 router.post("/login", loginLimiter, loginUser);
 
 router.post("/logout", logoutUser);
+
+// Forgot password (signed out): email a one-time link, check it, use it.
+router.post("/forgot-password", forgotPasswordLimiter, forgotPassword);
+router.post("/reset-password/verify", resetPasswordLimiter, verifyResetToken);
+router.post("/reset-password", resetPasswordLimiter, resetPassword);
 
 router.get("/me", verifyToken, getMe);
 
