@@ -31,4 +31,22 @@ async function setPasswordAndEndSessions(userId, passwordHash, executor = db) {
   }
 }
 
-module.exports = { findByEmail, setPasswordAndEndSessions };
+/**
+ * The account automatic content is published under: CONTENT_AUTHOR_EMAIL
+ * if set (must be an admin), otherwise the first admin account.
+ */
+async function findContentAuthor(email = process.env.CONTENT_AUTHOR_EMAIL, executor = db) {
+  if (email) {
+    const [rows] = await executor.query(
+      "SELECT id, first_name, email FROM users WHERE email = ? AND role = 'admin'",
+      [String(email).trim().toLowerCase()],
+    );
+    if (rows[0]) return rows[0];
+  }
+  const [rows] = await executor.query(
+    "SELECT id, first_name, email FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1",
+  );
+  return rows[0] || null;
+}
+
+module.exports = { findByEmail, setPasswordAndEndSessions, findContentAuthor };

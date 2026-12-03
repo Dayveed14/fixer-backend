@@ -51,9 +51,12 @@ app.js              Express app: CORS allowlist, JSON limits, CSRF guard,
                     request monitoring, routes, error handler, graceful shutdown
 routes/             One file per area, mounted under /api/<area>
 controllers/        Request handling
-models/             Database queries for newer features (Booking, User, PasswordReset)
+models/             Database queries for newer features (Booking, User, PasswordReset,
+                    Article, DiyVideo, ContentRun)
 services/           paymentService (Paystack verify/fulfil/webhook), pricingService,
                     shipmentLifecycle, videoService (LiveKit), passwordResetService,
+                    contentAutomation + contentWriter (Gemini) + youtubeService
+                    + stockPhotoService (weekly articles and videos),
                     sessionService,
                     monitor (alerts), mailService (Resend), aiGuard (FixBot limits)
 middleware/         auth (sessions/roles), rateLimit, upload (+ Cloudinary)
@@ -110,6 +113,49 @@ Links expire after `PASSWORD_RESET_MINUTES` (30), work once, and a new link
 cancels the previous one. An account gets at most `PASSWORD_RESET_MAX_PER_HOUR`
 (3) emails an hour; requests are also rate-limited per IP. Needs the
 `2026-11-06a_password_resets` migration.
+
+### Weekly content (AI articles + YouTube videos)
+
+Every Monday morning GitHub Actions (`.github/workflows/weekly-content.yml`)
+calls `POST /api/automation/weekly`. The backend then:
+
+- **Writes and publishes one article.** Google Gemini (free tier, the same
+  `GEMINI_API_KEY` as FixBot) picks a fresh topic, avoiding existing titles, and
+  writes 700–1000 words. A cover photo comes from Pixabay and is copied into
+  Cloudinary. The article goes live under the first admin account (or
+  `CONTENT_AUTHOR_EMAIL`), and `ADMIN_EMAIL` gets an email with the link.
+  Set `CONTENT_ARTICLE_STATUS=draft` to review articles before they go live.
+- **Finds YouTube DIY videos as drafts** (2 a week). Gemini picks topics, the
+  YouTube API finds well-watched tutorials that allow embedding, and Gemini
+  writes the notes. They wait in Admin → Videos for you to publish or delete.
+  The same YouTube video is never added twice.
+
+Each part runs at most once every `CONTENT_EVERY_DAYS` (7), so a retry or
+a second trigger doesn't post twice. Admins can also run either part now, and
+see the history, from the admin Articles and Videos pages.
+
+Set up (all free):
+
+1. **Gemini:** already set (`GEMINI_API_KEY`).
+2. **Pixabay:** sign up free at pixabay.com, open pixabay.com/api/docs (your key is shown
+   there once you're logged in) → `PIXABAY_API_KEY` on Render. Photos are copied into
+   Cloudinary because Pixabay doesn't allow linking to its images permanently.
+3. **YouTube:** console.cloud.google.com → create a project → APIs & Services →
+   enable "YouTube Data API v3" → Credentials → Create API key (restrict it to
+   that API) → `YOUTUBE_API_KEY` on Render. The free quota is 10,000 units a day;
+   a weekly run uses a few hundred.
+4. **The trigger:** make a long random key (e.g. `openssl rand -hex 32`). Put it
+   in Render as `CONTENT_AUTOMATION_KEY`, and in GitHub as the
+   `CONTENT_AUTOMATION_KEY` secret (repo Settings → Secrets and variables → Actions).
+5. Run the migration `2026-12-03a_content_automation.sql`.
+6. Optional: `VERCEL_DEPLOY_HOOK_URL` (Vercel → Settings → Git → Deploy Hooks)
+   so the website rebuilds and the sitemap lists each new article.
+
+Test it: GitHub → Actions → Weekly content → Run workflow (tick "force"), or
+use the buttons in the admin pages.
+
+On the free tier Google may use what's sent to Gemini to improve its
+products. That's fine for public blog content; nothing private is sent.
 
 ### Payments (Paystack)
 

@@ -28,6 +28,7 @@ const notificationApi = require("./routes/Notification.route");
 const paymentApi = require("./routes/Payment.route");
 const healthApi = require("./routes/Health.route");
 const pricingApi = require("./routes/Pricing.route");
+const automationApi = require("./routes/Automation.route");
 
 const db = require("./config/db");
 const monitor = require("./services/monitor");
@@ -155,6 +156,7 @@ app.use("/api/test", testApi);
 app.use("/api/payments", paymentApi);
 app.use("/api/health", healthApi);
 app.use("/api/pricing", pricingApi);
+app.use("/api/automation", automationApi);
 
 // app.use("/api/shipments", shipmentApi);
 

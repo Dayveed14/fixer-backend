@@ -1,0 +1,63 @@
+name: Weekly content
+
+# Every Monday morning (06:37 Lagos time) asks the live backend to:
+#   - write and publish this week's AI article, and
+#   - find YouTube DIY videos and save them as drafts for approval.
+# The backend does the work (Gemini, Pixabay, YouTube); this just triggers it.
+#
+# Set up once (Settings → Secrets and variables → Actions):
+#   Secret   CONTENT_AUTOMATION_KEY  same value as on Render
+#   Variable FIXER_API_URL           optional, defaults to the Render URL below
+# Run it by hand any time: Actions → Weekly content → Run workflow.
+#
+# Note: GitHub pauses scheduled workflows in a repo with no commits for
+# 60 days; it emails you, and one click (or any push) turns it back on.
+on:
+  schedule:
+    - cron: "37 5 * * 1" # Mondays 05:37 UTC = 06:37 Lagos
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Run even if this week's content was already made"
+        type: boolean
+        default: false
+
+concurrency:
+  group: weekly-content
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      API: ${{ vars.FIXER_API_URL || 'https://fixer-backend-7mng.onrender.com' }}
+      KEY: ${{ secrets.CONTENT_AUTOMATION_KEY }}
+    steps:
+      - name: Skip when the secret isn't configured
+        id: check
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "CONTENT_AUTOMATION_KEY secret isn't set; nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Wake the backend (free Render instances sleep)
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          for i in $(seq 1 18); do
+            if curl -fsS --max-time 20 "$API/api/health" > /dev/null; then echo "Backend is up"; exit 0; fi
+            echo "Waiting for the backend… ($i)"; sleep 10
+          done
+          echo "Backend didn't wake up"; exit 1
+
+      - name: Make this week's content
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          FORCE="${{ github.event.inputs.force == 'true' && '?force=1' || '' }}"
+          code=$(curl -sS --max-time 600 -o result.json -w "%{http_code}" \
+            -X POST "$API/api/automation/weekly$FORCE" \
+            -H "X-Automation-Key: $KEY" -H "Content-Type: application/json" -d '{}')
+          echo "HTTP $code"; cat result.json; echo
+          # 200 = all fine; 207 = one part failed (GitHub emails you on failure)
+          [ "$code" = "200" ]

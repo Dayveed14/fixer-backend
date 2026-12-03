@@ -18,6 +18,7 @@ const DATA_TABLES = [
   "articles",
   "diy_videos",
   "password_resets",
+  "content_runs",
   "users",
 ];
 

@@ -29,6 +29,7 @@ process.env.AI_DAILY_LIMIT_GLOBAL ??= "10000";
 process.env.PASSWORD_RATE_LIMIT ??= "10000";
 process.env.FORGOT_PASSWORD_RATE_LIMIT ??= "10000";
 process.env.RESET_PASSWORD_RATE_LIMIT ??= "10000";
+process.env.CONTENT_RATE_LIMIT ??= "10000";
 process.env.LIVEKIT_URL = "wss://fixer-test.livekit.cloud";
 process.env.LIVEKIT_API_KEY = "APItestkey";
 process.env.LIVEKIT_API_SECRET = "test-livekit-secret-that-is-long-enough-123";
