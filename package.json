@@ -11,6 +11,7 @@
     "test:all": "npm test && npm run test:integration",
     "test:coverage": "jest --coverage --collectCoverageFrom=\"controllers/**/*.js\" --collectCoverageFrom=\"routes/**/*.js\" --collectCoverageFrom=\"middleware/auth.js\"",
     "db:setup": "node scripts/db-setup.js",
+    "seed:articles": "node scripts/seed-articles.js",
     "db:backup": "bash scripts/backup-db.sh",
     "db:restore": "bash scripts/restore-db.sh",
     "db:verify-restore": "bash scripts/verify-restore.sh"

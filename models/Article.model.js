@@ -27,4 +27,18 @@ async function createFromAi(a) {
   return result.insertId;
 }
 
-module.exports = { recentTitles, slugExists, createFromAi };
+/**
+ * Saves a starter article (scripts/seed-articles.js), dated `weeksAgo`
+ * weeks back so the blog reads in a natural order. Returns its id.
+ */
+async function createStarter(a, weeksAgo = 0) {
+  const [result] = await db.query(
+    `INSERT INTO articles
+       (title, slug, excerpt, content, hero_image, image_alt, category, tags, featured, status, author_id, source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, 'starter', NOW() - INTERVAL ? WEEK)`,
+    [a.title, a.slug, a.excerpt, a.content, a.hero_image, a.image_alt, a.category, a.tags, a.featured ? 1 : 0, a.author_id, weeksAgo],
+  );
+  return result.insertId;
+}
+
+module.exports = { recentTitles, slugExists, createFromAi, createStarter };

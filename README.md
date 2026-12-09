@@ -151,6 +151,14 @@ Set up (all free):
 6. Optional: `VERCEL_DEPLOY_HOOK_URL` (Vercel → Settings → Git → Deploy Hooks)
    so the website rebuilds and the sitemap lists each new article.
 
+**Starter articles:** Admin → Articles → "Add 10 starter articles" (or
+`npm run seed:articles`) publishes ten ready-written guides
+(`db/seed/starterArticles.js`: surges, overheating, batteries, slow Windows,
+phishing, backups, Wi-Fi, buying used, phone storage, liquid spills) so the
+blog isn't empty on day one. The button adds Pixabay covers when
+`PIXABAY_API_KEY` is set; on the command line add `-- --photos`, or
+`-- --dry-run` to preview. Safe to run twice (existing slugs are skipped).
+
 Test it: GitHub → Actions → Weekly content → Run workflow (tick "force"), or
 use the buttons in the admin pages.
 

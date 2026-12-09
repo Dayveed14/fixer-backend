@@ -4,10 +4,12 @@
    GET  /api/automation/status   (admin) — what's set up + recent runs
    POST /api/automation/article  (admin) — write and publish an article now
    POST /api/automation/videos   (admin) — find video drafts now
+   POST /api/automation/starter-articles (admin) — publish the ten starter guides
 =========================== */
 const crypto = require("crypto");
 const automation = require("../services/contentAutomation");
 const ContentRun = require("../models/ContentRun.model");
+const starter = require("../services/starterArticles");
 
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest();
 
@@ -52,7 +54,13 @@ exports.getStatus = async (req, res) => {
     } catch (err) {
       if (err.code !== "ER_NO_SUCH_TABLE") throw err; // before the migration
     }
-    return res.json({ ...automation.configuration(), runs });
+    let starter_remaining = 0;
+    try {
+      starter_remaining = await starter.remainingCount();
+    } catch (err) {
+      console.error("Starter count failed:", err.message);
+    }
+    return res.json({ ...automation.configuration(), runs, starter_remaining });
   } catch (err) {
     return fail(res, err);
   }
@@ -70,6 +78,18 @@ exports.findVideosNow = async (req, res) => {
   try {
     return res.status(201).json(await automation.findVideos({ trigger: "admin" }));
   } catch (err) {
+    return fail(res, err);
+  }
+};
+
+exports.addStarterArticles = async (req, res) => {
+  try {
+    // Cover photos when Pixabay is set up (the admin can say no).
+    const photos = Boolean(process.env.PIXABAY_API_KEY) && req.body?.photos !== false;
+    const { added, skipped } = await starter.seedStarterArticles({ photos, log: () => {} });
+    return res.status(added.length ? 201 : 200).json({ added: added.length, skipped: skipped.length, photos });
+  } catch (err) {
+    if (/No admin account/.test(err.message)) return res.status(409).json({ code: "NO_AUTHOR", message: err.message });
     return fail(res, err);
   }
 };

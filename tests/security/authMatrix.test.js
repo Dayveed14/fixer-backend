@@ -41,6 +41,7 @@ const PROTECTED = [
   ["get", "/api/automation/status", "admin"],
   ["post", "/api/automation/article", "admin"],
   ["post", "/api/automation/videos", "admin"],
+  ["post", "/api/automation/starter-articles", "admin"],
   ["get", "/api/articles/manage/some-slug", ["admin"]],
   ["get", "/api/diy-videos/manage/1", ["admin"]],
   ["post", "/api/tickets", ["admin", "technician"]],

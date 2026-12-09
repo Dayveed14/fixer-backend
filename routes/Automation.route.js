@@ -21,5 +21,6 @@ router.post("/weekly", runLimiter, automation.runWeekly);
 router.get("/status", verifyToken, authorize("admin"), automation.getStatus);
 router.post("/article", verifyToken, authorize("admin"), runLimiter, automation.writeArticleNow);
 router.post("/videos", verifyToken, authorize("admin"), runLimiter, automation.findVideosNow);
+router.post("/starter-articles", verifyToken, authorize("admin"), runLimiter, automation.addStarterArticles);
 
 module.exports = router;
