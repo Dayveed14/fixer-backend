@@ -506,4 +506,5 @@ module.exports = {
   handleWebhookEvent,
   isValidWebhookSignature,
   mapPaystackStatus,
+  parseMetadata,
 };

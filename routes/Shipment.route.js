@@ -40,6 +40,9 @@ router.post("/:id/confirm-delivery", verifyToken, shipment.confirmDelivery);
 // Admin: send the diagnosis + quote.
 router.post("/:id/quote", verifyToken, authorize("admin"), shipment.sendQuote);
 
+// Admin: hand the device to a specialist, or mark it back.
+router.post("/:id/specialist", verifyToken, authorize("admin"), shipment.updateSpecialist);
+
 // Admin moves the shipment along (technicians report repairs via
 // /repair-result instead).
 router.patch(

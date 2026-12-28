@@ -23,7 +23,7 @@ const models = () => [
 
 const FIXER = `Fixer is a computer and phone repair service in Abuja, Nigeria.
 It has no shop, office or workshop that customers can visit, so never tell readers to come to one: Fixer helps remotely or collects the device.
-Customers can book a voice, video or remote-desktop session with a technician, or send a device in for repair, on fixerng.app.
+Customers can book a voice, video or remote-desktop session, book a home or office visit in Abuja, or have a device collected for repair, on fixerng.app.
 Readers are everyday Nigerian laptop, desktop and phone users and small-business owners.`;
 
 const SAFETY = `Safety rules (never break them):

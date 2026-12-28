@@ -34,7 +34,7 @@ async function findHolds(executor, date, holdMinutes) {
 
 async function findBookedCalls(executor, date) {
   const [rows] = await executor.query(
-    `SELECT id, booking_reference AS reference, booking_time AS start_time, duration
+    `SELECT id, booking_reference AS reference, booking_time AS start_time, duration, support_type
        FROM bookings
       WHERE booking_date = ? AND status NOT IN ('cancelled', 'missed')`,
     [date],

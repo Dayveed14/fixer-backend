@@ -86,12 +86,24 @@ function nextStatuses(shipment) {
   }
 }
 
+/** Is the device out with a specialist right now? */
+const withSpecialist = (shipment) => Boolean(shipment.specialist_sent_at && !shipment.specialist_returned_at);
+
+// Any time we have the device and it isn't on its way back.
+const SPECIALIST_STATUSES = ["device_collected", "diagnosis", "waiting_approval", "repair", "quality_check"];
+
 function nextActions(shipment) {
   const awaitingCustomer =
     shipment.status === "waiting_approval" &&
     (!shipment.approval_status || shipment.approval_status === "pending");
-  const statuses = nextStatuses(shipment);
+  const out = withSpecialist(shipment);
+  // It can't be checked or returned until it's back with us.
+  const statuses = nextStatuses(shipment).filter(
+    (s) => !(out && ["quality_check", "ready_for_delivery"].includes(s)),
+  );
   return {
+    can_send_to_specialist: !out && SPECIALIST_STATUSES.includes(shipment.status),
+    can_return_from_specialist: out,
     statuses,
     can_quote: shipment.status === "diagnosis" || awaitingCustomer,
     awaiting_customer: awaitingCustomer,
@@ -105,8 +117,17 @@ function decorate(shipment) {
   return {
     ...shipment,
     status_label: STATUS_LABELS[shipment.status] || shipment.status,
+    with_specialist: withSpecialist(shipment),
     next_actions: nextActions(shipment),
   };
+}
+
+/** Who the specialist is and what they charge stays between staff. */
+function forViewer(shipment, user) {
+  if (user.role === "admin") return shipment;
+  const { specialist_cost, ...rest } = shipment;
+  if (user.role !== "technician") delete rest.specialist_name;
+  return rest;
 }
 
 function ownsShipment(shipment, user) {
@@ -305,6 +326,8 @@ module.exports = {
   nextStatuses,
   nextActions,
   decorate,
+  forViewer,
+  withSpecialist,
   ownsShipment,
   recordEvent,
   getEvents,

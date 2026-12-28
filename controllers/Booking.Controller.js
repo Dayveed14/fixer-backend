@@ -6,6 +6,7 @@ const sendMail = require("../services/mailService");
 const {
   confirmPayment,
   fulfillPayment,
+  parseMetadata,
 } = require("../services/paymentService");
 const { sendPaymentError } = require("./Payment.Controller");
 const pricing = require("../services/pricingService");
@@ -14,11 +15,29 @@ const {
   allSlots,
   normalizeTime,
   parseDate,
+  DURATION_MINUTES,
   LEAD_MINUTES,
 } = require("../utils/schedule");
 const escapeHtml = require("../utils/escapeHtml");
 const videoService = require("../services/videoService");
 const Booking = require("../models/Booking.model");
+const lifecycle = require("../services/shipmentLifecycle");
+
+const TYPE_LABELS = {
+  voice: "Voice call",
+  video: "Video call",
+  remote_desktop: "Remote support",
+  visit: "Home or office visit",
+};
+const typeLabel = (booking) =>
+  [booking.service_name, TYPE_LABELS[booking.support_type] || booking.support_type].filter(Boolean).join(" · ");
+
+// The driver returns DATE columns as Date objects.
+const dayText = (value) =>
+  value instanceof Date
+    ? value.toLocaleDateString("en-NG", { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+    : String(value ?? "");
+const timeText = (value) => String(value ?? "").slice(0, 5);
 
 const MAX_ISSUE_LENGTH = 2000;
 const MAX_DEVICE_LENGTH = 60;
@@ -26,7 +45,7 @@ const MAX_DEVICE_LENGTH = 60;
 /* ===========================
    SUPPORT TYPES + SLOTS (public)
    GET /api/bookings/support-types
-   GET /api/bookings/slots?date=YYYY-MM-DD
+   GET /api/bookings/slots?date=YYYY-MM-DD&type=visit   (type optional)
 =========================== */
 exports.getSupportTypes = async (req, res) => {
   try {
@@ -43,12 +62,13 @@ exports.getBookingSlots = async (req, res) => {
   if (!parseDate(date)) {
     return res.status(400).json({ message: "date must be YYYY-MM-DD." });
   }
+  const kind = req.query.type === "visit" ? "visit" : "booking";
   try {
     return res.json({
       date,
-      lead_minutes: LEAD_MINUTES.booking,
-      all: allSlots("booking", date),
-      available: await openSlots(date, "booking", req.user?.id),
+      lead_minutes: LEAD_MINUTES[kind],
+      all: allSlots(kind, date),
+      available: await openSlots(date, kind, req.user?.id),
     });
   } catch (err) {
     console.error("Booking slots error:", err);
@@ -68,7 +88,7 @@ exports.getBookingSlots = async (req, res) => {
 exports.createBooking = async (req, res) => {
   try {
     const {
-      support_type, // "voice" | "video" | "remote" (frontend ids)
+      support_type, // "voice" | "video" | "remote" | "visit" (frontend ids)
       booking_date,
       booking_time,
       issue_summary,
@@ -93,7 +113,10 @@ exports.createBooking = async (req, res) => {
       });
     }
 
-    const typeInfo = await pricing.getSupportType(support_type);
+    // Visits are only sold as a named service, so they aren't in the call
+    // price list. What was bought is read from the payment below.
+    const typeInfo =
+      support_type === "visit" ? { id: "visit", db: "visit" } : await pricing.getSupportType(support_type);
 
     if (!typeInfo) {
       return res.status(400).json({
@@ -142,6 +165,11 @@ exports.createBooking = async (req, res) => {
 
     const amountNaira = Number(payment.amount_kobo) / 100;
 
+    // Service, price split and address come from the payment, never from
+    // this request, so they are exactly what the customer paid for.
+    const paid = parseMetadata(payment.metadata);
+    const isVisit = typeInfo.db === "visit";
+
     const { entityId: bookingId, alreadyFulfilled } = await fulfillPayment({
       reference: payment.reference,
       entityType: "booking",
@@ -153,9 +181,11 @@ exports.createBooking = async (req, res) => {
           (
             booking_reference, user_id, support_type, booking_date,
             booking_time, duration, issue_summary, device, amount,
-            payment_status, payment_reference, diagnosis_id, status
+            payment_status, payment_reference, diagnosis_id, status,
+            service_id, service_name, labour_amount, transport_fee,
+            visit_zone, visit_area, visit_address, contact_phone
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, 'pending')
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           [
             "PENDING",
@@ -163,12 +193,20 @@ exports.createBooking = async (req, res) => {
             typeInfo.db,
             booking_date,
             bookingTime,
-            30,
+            DURATION_MINUTES[isVisit ? "visit" : "booking"],
             issue_summary || null,
             device || null,
             amountNaira,
             payment.reference,
             diagnosis_id || null,
+            paid.service_id || null,
+            paid.service_name || null,
+            paid.labour ?? null,
+            paid.transport ?? null,
+            paid.zone || null,
+            paid.area || null,
+            paid.address || null,
+            paid.phone || null,
           ],
         );
 
@@ -207,6 +245,18 @@ exports.createBooking = async (req, res) => {
       }
     }
 
+    const label = typeLabel({ service_name: paid.service_name, support_type: typeInfo.db });
+    const safeLabel = escapeHtml(label);
+    const visitHtml = isVisit
+      ? `<p><strong>Address:</strong> ${escapeHtml(`${paid.address}, ${paid.area}`)}</p>`
+      : "";
+    const paidHtml = paid.service_id
+      ? `<p><strong>Paid:</strong> ₦${amountNaira.toLocaleString()}${
+          isVisit
+            ? ` (labour ₦${Number(paid.labour).toLocaleString()} + transport ₦${Number(paid.transport).toLocaleString()})`
+            : ""
+        }</p>`
+      : "";
     const safeName = escapeHtml(customerName);
     const safeIssue = escapeHtml(issue_summary || "N/A");
     const timeLabel = bookingTime.slice(0, 5);
@@ -218,7 +268,7 @@ exports.createBooking = async (req, res) => {
         role: "admin",
         type: "booking",
         title: "New Booking",
-        message: `${customerName} booked a ${typeInfo.db} session.`,
+        message: `${customerName} booked: ${label}, ${booking_date} at ${timeLabel}${isVisit ? `, ${paid.area}` : ""}.`.slice(0, 500),
         reference_id: bookingId,
         reference_type: "booking",
       });
@@ -227,7 +277,7 @@ exports.createBooking = async (req, res) => {
       const clash = await findClash({
         type: "booking",
         id: bookingId,
-        kind: "booking",
+        kind: isVisit ? "visit" : "booking",
         date: booking_date,
         time: bookingTime,
       });
@@ -259,9 +309,12 @@ exports.createBooking = async (req, res) => {
           html: `
                 <h2>New Booking</h2>
                 <p><strong>Customer:</strong> ${safeName}</p>
-                <p><strong>Support:</strong> ${typeInfo.db}</p>
+                <p><strong>Booked:</strong> ${safeLabel}</p>
                 <p><strong>Date:</strong> ${booking_date}</p>
                 <p><strong>Time:</strong> ${timeLabel}</p>
+                ${visitHtml}
+                ${paid.phone ? `<p><strong>Phone:</strong> ${escapeHtml(paid.phone)}</p>` : ""}
+                ${paidHtml}
                 <p><strong>Issue:</strong> ${safeIssue}</p>
                 <p><strong>Booking Ref:</strong> ${booking_reference}</p>`,
         }, "admin");
@@ -276,10 +329,13 @@ exports.createBooking = async (req, res) => {
                   <p>Hi ${escapeHtml(customer.first_name)},</p>
                   <p>Your booking has been received successfully.</p>
                   <p><strong>Booking Ref:</strong> ${booking_reference}</p>
-                  <p><strong>Support:</strong> ${typeInfo.db}</p>
+                  <p><strong>Booked:</strong> ${safeLabel}</p>
                   <p><strong>Date:</strong> ${booking_date}</p>
                   <p><strong>Time:</strong> ${timeLabel}</p>
+                  ${visitHtml}
+                  ${paidHtml}
                   <p>We'll assign a technician shortly.</p>
+                  ${isVisit ? "<p>If your job needs a part, we'll confirm its price with you before we come. To move or cancel your visit, contact us as early as you can.</p>" : ""}
                   ${meetingUrl ? `<p><strong>Your video call happens right inside Fixer.</strong> At your booked time, open <a href="${meetingUrl}">your call page</a> (it opens 15 minutes before) and allow your camera and microphone.</p>` : ""}
                   <p>Thank you,<br/>Fixer Support</p>
                   `,
@@ -357,7 +413,14 @@ exports.getBookings = async (req, res) => {
         bookings.amount,
         bookings.payment_status,
         bookings.meeting_url,
-        customer.phone AS customer_phone,
+        bookings.service_id,
+        bookings.service_name,
+        bookings.labour_amount,
+        bookings.transport_fee,
+        bookings.visit_zone,
+        bookings.visit_area,
+        bookings.visit_address,
+        COALESCE(bookings.contact_phone, customer.phone) AS customer_phone,
         bookings.technician_id,
         CONCAT(tech.first_name, ' ', tech.last_name) AS technician_name,
         bookings.ticket_id,
@@ -445,7 +508,14 @@ exports.getBookingById = async (req, res) => {
           bookings.amount,
           bookings.payment_status,
           bookings.meeting_url,
-          customer.phone AS customer_phone,
+          bookings.service_id,
+          bookings.service_name,
+          bookings.labour_amount,
+          bookings.transport_fee,
+          bookings.visit_zone,
+          bookings.visit_area,
+          bookings.visit_address,
+          COALESCE(bookings.contact_phone, customer.phone) AS customer_phone,
           bookings.technician_id,
           CONCAT(tech.first_name, ' ', tech.last_name) AS technician_name,
           tech.email AS technician_email,
@@ -527,6 +597,10 @@ exports.assignTechnician = async (req, res) => {
           bookings.issue_summary,
           bookings.device,
           bookings.ticket_id,
+          bookings.support_type,
+          bookings.service_name,
+          bookings.visit_address,
+          bookings.visit_area,
           CONCAT(customer.first_name, ' ', customer.last_name) AS customer_name,
           customer.email AS customer_email
         FROM bookings
@@ -549,7 +623,7 @@ exports.assignTechnician = async (req, res) => {
     // Needed for the technician notification/email below — also doubles
     // as a guard against assigning a nonexistent or non-technician id.
     const [[technician]] = await connection.query(
-      "SELECT first_name, last_name, email FROM users WHERE id = ? AND role = 'technician'",
+      "SELECT id, first_name, last_name, email, role FROM users WHERE id = ? AND role IN ('technician', 'admin')",
       [technician_id],
     );
 
@@ -585,7 +659,7 @@ exports.assignTechnician = async (req, res) => {
           "PENDING",
           booking.user_id,
           booking.customer_name,
-          booking.issue_summary || "Booked support call",
+          booking.issue_summary || booking.service_name || "Booked support call",
           booking.device,
           technician_id,
         ],
@@ -624,15 +698,21 @@ exports.assignTechnician = async (req, res) => {
     try {
       const technicianName = `${technician.first_name} ${technician.last_name}`;
 
-      await createNotification({
-        user_id: technician_id,
-        role: "technician",
-        type: "assignment",
-        title: "New Job Assigned",
-        message: `You've been assigned booking ${booking.booking_reference}.`,
-        reference_id: ticketId,
-        reference_type: "ticket",
-      });
+      // An admin taking the job themselves doesn't need telling.
+      const assignedToSelf = Number(technician_id) === Number(req.user.id);
+      const where = booking.visit_address ? `${booking.visit_address}, ${booking.visit_area}` : null;
+
+      if (!assignedToSelf) {
+        await createNotification({
+          user_id: technician_id,
+          role: technician.role || "technician",
+          type: "assignment",
+          title: "New Job Assigned",
+          message: `You've been assigned booking ${booking.booking_reference}.`,
+          reference_id: ticketId,
+          reference_type: "ticket",
+        });
+      }
 
       await createNotification({
         user_id: booking.user_id,
@@ -644,26 +724,30 @@ exports.assignTechnician = async (req, res) => {
         reference_type: "booking",
       });
 
-      if (technician.email) {
+      if (technician.email && !assignedToSelf) {
         await sendMail({
           to: technician.email,
           subject: "New Job Assigned",
           html: `
                 <h2>New job assigned</h2>
 
-                <p>Hi ${technician.first_name},</p>
+                <p>Hi ${escapeHtml(technician.first_name)},</p>
 
                 <p>You've been assigned a new job.</p>
 
-                <p><strong>Customer:</strong> ${booking.customer_name}</p>
+                <p><strong>Customer:</strong> ${escapeHtml(booking.customer_name)}</p>
+
+                <p><strong>Job:</strong> ${escapeHtml(typeLabel(booking))}</p>
 
                 <p><strong>Booking Ref:</strong> ${booking.booking_reference}</p>
 
-                <p><strong>Date:</strong> ${booking.booking_date}</p>
+                <p><strong>Date:</strong> ${dayText(booking.booking_date)}</p>
 
-                <p><strong>Time:</strong> ${booking.booking_time}</p>
+                <p><strong>Time:</strong> ${timeText(booking.booking_time)}</p>
 
-                <p><strong>Issue:</strong> ${booking.issue_summary || "N/A"}</p>
+                ${where ? `<p><strong>Address:</strong> ${escapeHtml(where)}</p>` : ""}
+
+                <p><strong>Issue:</strong> ${escapeHtml(booking.issue_summary || "N/A")}</p>
                 `,
         }, "notifications");
       }
@@ -677,11 +761,13 @@ exports.assignTechnician = async (req, res) => {
 
                 <p>Hi,</p>
 
-                <p>${technicianName} has been assigned to your booking ${booking.booking_reference}.</p>
+                <p>${escapeHtml(technicianName)} has been assigned to your booking ${booking.booking_reference}.</p>
 
-                <p><strong>Date:</strong> ${booking.booking_date}</p>
+                <p><strong>Date:</strong> ${dayText(booking.booking_date)}</p>
 
-                <p><strong>Time:</strong> ${booking.booking_time}</p>
+                <p><strong>Time:</strong> ${timeText(booking.booking_time)}</p>
+
+                ${where ? `<p>We'll come to: ${escapeHtml(where)}</p>` : ""}
 
                 <p>Thank you,<br/>Fixer Support</p>
                 `,
@@ -719,6 +805,7 @@ exports.updateBookingStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
+    let cancelledByCustomer = null;
 
     const allowedStatuses = [
       "pending",
@@ -745,7 +832,9 @@ exports.updateBookingStatus = async (req, res) => {
       }
 
       const [[booking]] = await db.query(
-        "SELECT user_id FROM bookings WHERE id = ?",
+        `SELECT user_id, booking_reference, status, support_type, service_name,
+                booking_date, booking_time, amount
+           FROM bookings WHERE id = ?`,
         [id],
       );
 
@@ -758,6 +847,11 @@ exports.updateBookingStatus = async (req, res) => {
           message: "You do not have permission to cancel this booking.",
         });
       }
+
+      if (["completed", "missed", "cancelled"].includes(booking.status)) {
+        return res.status(409).json({ message: `This booking is already ${booking.status}.` });
+      }
+      cancelledByCustomer = booking;
     } else if (req.user.role === "technician") {
       const [[booking]] = await db.query(
         "SELECT technician_id FROM bookings WHERE id = ?",
@@ -785,6 +879,27 @@ exports.updateBookingStatus = async (req, res) => {
         "UPDATE tickets SET status = 'Completed' WHERE id = (SELECT ticket_id FROM bookings WHERE id = ?)",
         [id],
       );
+    }
+
+    // Nobody should set off for a visit the customer has called off.
+    if (cancelledByCustomer) {
+      const b = cancelledByCustomer;
+      const text = `${b.booking_reference} (${typeLabel(b)}) on ${dayText(b.booking_date)} at ${timeText(b.booking_time)} was cancelled by the customer. They had paid ₦${Number(b.amount || 0).toLocaleString()}; refund it in Paystack if due.`;
+      try {
+        await createNotification({
+          role: "admin",
+          type: "booking",
+          title: "Booking cancelled by customer",
+          message: text.slice(0, 500),
+          reference_id: Number(id),
+          reference_type: "booking",
+        });
+        if (process.env.ADMIN_EMAIL) {
+          await sendMail({ to: process.env.ADMIN_EMAIL, subject: `Cancelled: ${b.booking_reference}`, html: `<p>${escapeHtml(text)}</p>` }, "admin");
+        }
+      } catch (notifyError) {
+        console.error("Cancellation notice failed:", notifyError.message);
+      }
     }
 
     return res.json({
@@ -902,3 +1017,99 @@ exports.startRemoteSession = async (req, res) => {
   }
 };
 
+
+
+/* ===========================
+   TAKE A DEVICE AWAY FROM A VISIT
+   POST /api/bookings/:id/take-in  { device, brand, fault }
+   For when a visit shows the device needs a specialist or more time.
+   Creates the shipment (already collected, no pickup fee) so it goes
+   through the usual diagnosis → quote → repair → return steps, and
+   completes the visit.
+=========================== */
+exports.takeDeviceIn = async (req, res) => {
+  const text = (value) => (typeof value === "string" ? value.trim() : "");
+  const device = text(req.body?.device);
+  const brand = text(req.body?.brand);
+  const fault = text(req.body?.fault);
+  if (!device || device.length > 60 || !brand || brand.length > 120 || !fault || fault.length > 500) {
+    return res.status(400).json({ message: "Enter the device type, brand/model and what's wrong with it." });
+  }
+
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.query(
+      `SELECT bookings.*, CONCAT(customer.first_name, ' ', customer.last_name) AS customer_name,
+              customer.email AS customer_email, customer.phone AS account_phone
+         FROM bookings INNER JOIN users AS customer ON customer.id = bookings.user_id
+        WHERE bookings.id = ? FOR UPDATE`,
+      [req.params.id],
+    );
+    const booking = rows[0];
+
+    let refusal = null;
+    if (!booking) refusal = [404, "Booking not found."];
+    else if (req.user.role === "technician" && Number(booking.technician_id) !== Number(req.user.id)) {
+      refusal = [403, "You are not assigned to this booking."];
+    } else if (booking.support_type !== "visit") refusal = [400, "Only a visit can be turned into a repair."];
+    else if (booking.status !== "confirmed") refusal = [409, "Only a confirmed visit can be turned into a repair."];
+    if (refusal) {
+      await connection.rollback();
+      return res.status(refusal[0]).json({ message: refusal[1] });
+    }
+
+    const [result] = await connection.query(
+      `INSERT INTO shipments
+         (reference, user_id, name, email, phone, device, brand, fault, address, city, pickup_zone,
+          notes, pickup_date, pickup_time, fee_amount, payment_status, payment_reference, status)
+       VALUES ('PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'paid', ?, 'device_collected')`,
+      [
+        booking.user_id,
+        booking.customer_name,
+        booking.customer_email,
+        booking.contact_phone || booking.account_phone || "",
+        device,
+        brand,
+        fault,
+        booking.visit_address,
+        `${booking.visit_area}, Abuja`,
+        booking.visit_zone,
+        `Collected during visit ${booking.booking_reference}. Already paid ₦${Number(booking.amount).toLocaleString()} for the visit.`,
+        booking.booking_date,
+        booking.booking_time,
+        `VISIT_${booking.id}`,
+      ],
+    );
+    const id = result.insertId;
+    const reference = `FXR-${1000 + id}`;
+    await connection.query("UPDATE shipments SET reference = ? WHERE id = ?", [reference, id]);
+    await lifecycle.recordEvent(connection, {
+      shipmentId: id,
+      status: "device_collected",
+      note: `Collected during your visit ${booking.booking_reference}. No pickup fee.`,
+      actorRole: req.user.role,
+      actorUserId: req.user.id,
+    });
+    await connection.query("UPDATE bookings SET status = 'completed' WHERE id = ?", [booking.id]);
+    if (booking.ticket_id) {
+      await connection.query("UPDATE tickets SET status = 'Completed' WHERE id = ?", [booking.ticket_id]);
+    }
+    await connection.commit();
+
+    await lifecycle.notify(
+      { id, reference, user_id: booking.user_id, name: booking.customer_name, email: booking.customer_email, device, brand },
+      "device_collected",
+    );
+    return res.status(201).json({ message: "Device added to repairs", id, reference });
+  } catch (err) {
+    await connection.rollback();
+    if (err.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "The device from this visit has already been added." });
+    }
+    console.error("Take device in error:", err);
+    return res.status(500).json({ message: "Internal Server Error" });
+  } finally {
+    connection.release();
+  }
+};

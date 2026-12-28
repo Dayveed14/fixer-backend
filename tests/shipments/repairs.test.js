@@ -28,7 +28,7 @@ const shipment = (o = {}) => ({
 
 function given(row, techRow = { id: 5, first_name: "Tee", last_name: "Tech", email: "tee@fixer.ng" }) {
   routeQueries(db.query, [
-    [/FROM users WHERE id = \? AND role = 'technician'/, [techRow ? [techRow] : []]],
+    [/FROM users WHERE id = \? AND role IN \('technician', 'admin'\)/, [techRow ? [techRow] : []]],
     [/SELECT \* FROM shipments WHERE id = \? OR reference = \?/, [row ? [row] : []]],
     [/SELECT \* FROM shipments WHERE technician_id = \?/, [[row]]],
     [/UPDATE shipments/, [{ affectedRows: 1 }]],

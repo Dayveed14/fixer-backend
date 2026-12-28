@@ -18,7 +18,7 @@ const escapeHtml = require("../utils/escapeHtml");
 const sendMail = require("../services/mailService");
 const createNotification = require("../services/notificationService");
 
-const { STATUS_LABELS, decorate, ownsShipment, recordEvent, notify, naira } = lifecycle;
+const { STATUS_LABELS, decorate, forViewer, ownsShipment, recordEvent, notify, naira } = lifecycle;
 
 const SHIPMENT_STATUSES = [...lifecycle.STATUS_FLOW, "cancelled"];
 
@@ -389,7 +389,7 @@ exports.getShipment = async (req, res) => {
       lifecycle.getEvents([shipment.id]),
       pricing.getSettings(),
     ]);
-    res.json({ ...withDeclineFee(decorate(shipment), settings), events });
+    res.json({ ...forViewer(withDeclineFee(decorate(shipment), settings), req.user), events });
   } catch (err) {
     handleError(res, err, "Get shipment error:");
   }
@@ -437,7 +437,7 @@ exports.getUserShipment = async (req, res) => {
     ]);
     res.json(
       rows.map((r) => ({
-        ...withDeclineFee(decorate(r), settings),
+        ...forViewer(withDeclineFee(decorate(r), settings), req.user),
         events: events.filter((e) => Number(e.shipment_id) === Number(r.id)),
       })),
     );
@@ -475,6 +475,10 @@ exports.updateShipmentStatus = async (req, res) => {
       return res.status(404).json({ message: "Shipment not found" });
     }
 
+    if (lifecycle.withSpecialist(shipment) && ["quality_check", "ready_for_delivery"].includes(status)) {
+      return res.status(409).json({ message: "The device is with a specialist. Mark it as back first." });
+    }
+
     const allowed = lifecycle.nextStatuses(shipment);
     if (!allowed.includes(status)) {
       let message = `A shipment that is "${STATUS_LABELS[shipment.status] || shipment.status}" can't move to "${STATUS_LABELS[status]}".`;
@@ -504,7 +508,7 @@ exports.updateShipmentStatus = async (req, res) => {
         return res.status(400).json({ message: "Choose a technician to start the repair." });
       }
       const [techRows] = await db.query(
-        "SELECT id, first_name, last_name, email FROM users WHERE id = ? AND role = 'technician'",
+        "SELECT id, first_name, last_name, email, role FROM users WHERE id = ? AND role IN ('technician', 'admin')",
         [technicianId],
       );
       technician = techRows[0];
@@ -547,11 +551,11 @@ exports.updateShipmentStatus = async (req, res) => {
     const updated = { ...shipment, status, technician_id: technician ? technician.id : shipment.technician_id };
     await notify(updated, status);
 
-    if (technician) {
+    if (technician && Number(technician.id) !== Number(req.user.id)) {
       try {
         await createNotification({
           user_id: technician.id,
-          role: "technician",
+          role: technician.role || "technician",
           type: "shipment",
           title: "New repair assigned",
           message: `${shipment.reference}: ${shipment.brand || ""} ${shipment.device} — ${shipment.diagnosis_summary || shipment.fault}`.replace(/\s+/g, " ").slice(0, 250),
@@ -837,6 +841,88 @@ exports.respondToQuote = async (req, res) => {
 };
 
 /* ===========================
+   SPECIALIST HANDOVER (admin)
+   POST /api/shipments/:id/specialist
+   { action: "send", name, cost? }  the device leaves for a specialist
+   { action: "return" }             it's back with us
+   The customer sees that it's with a specialist, not who or the cost.
+=========================== */
+exports.updateSpecialist = async (req, res) => {
+  try {
+    const { action } = req.body || {};
+    if (!["send", "return"].includes(action)) {
+      return res.status(400).json({ message: 'action must be "send" or "return".' });
+    }
+
+    const shipment = await findShipment(req.params.id);
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+
+    const { can_send_to_specialist: canSend, can_return_from_specialist: canReturn } = lifecycle.nextActions(shipment);
+    let result;
+    if (action === "send") {
+      const name = typeof req.body.name === "string" ? req.body.name.trim() : "";
+      const hasCost = req.body.cost !== undefined && req.body.cost !== null && req.body.cost !== "";
+      const cost = hasCost ? Number(req.body.cost) : null;
+      if (!name || name.length > 120) {
+        return res.status(400).json({ message: "Enter who you're giving the device to." });
+      }
+      if (hasCost && (!Number.isInteger(cost) || cost < 0 || cost > QUOTE_LIMITS.maxCost)) {
+        return res.status(400).json({ message: "Their price must be a whole number of naira." });
+      }
+      if (!canSend) {
+        return res.status(409).json({ message: "This device can't go to a specialist right now." });
+      }
+      [result] = await db.query(
+        `UPDATE shipments
+            SET specialist_name = ?, specialist_cost = ?, specialist_sent_at = NOW(), specialist_returned_at = NULL
+          WHERE id = ? AND status = ? AND (specialist_sent_at IS NULL OR specialist_returned_at IS NOT NULL)`,
+        [name, cost, shipment.id, shipment.status],
+      );
+    } else {
+      if (!canReturn) return res.status(409).json({ message: "This device isn't with a specialist." });
+      [result] = await db.query(
+        `UPDATE shipments SET specialist_returned_at = NOW()
+          WHERE id = ? AND specialist_sent_at IS NOT NULL AND specialist_returned_at IS NULL`,
+        [shipment.id],
+      );
+    }
+
+    if (result && result.affectedRows === 0) {
+      return res.status(409).json({ message: "This shipment was just updated. Refresh and try again." });
+    }
+
+    const sent = action === "send";
+    await recordEvent(db, {
+      shipmentId: shipment.id,
+      status: shipment.status,
+      note: sent ? "Sent to a specialist repairer." : "Back from the specialist.",
+      actorRole: req.user.role,
+      actorUserId: req.user.id,
+    });
+    if (shipment.user_id) {
+      try {
+        await createNotification({
+          user_id: shipment.user_id,
+          role: "customer",
+          type: "shipment",
+          title: sent ? "With a specialist" : "Back from the specialist",
+          message: sent
+            ? `Your ${shipment.device} (${shipment.reference}) is with a specialist repairer. We'll update you when it's back.`
+            : `Your ${shipment.device} (${shipment.reference}) is back with us from the specialist.`,
+          reference_id: shipment.id,
+          reference_type: "shipment",
+        });
+      } catch (notifyError) {
+        console.error("Specialist notification failed:", notifyError.message);
+      }
+    }
+    return res.json({ message: sent ? "Marked as with a specialist" : "Marked as back", with_specialist: sent });
+  } catch (err) {
+    return handleError(res, err, "Specialist update error:");
+  }
+};
+
+/* ===========================
    CUSTOMER CONFIRMS RECEIPT
    POST /api/shipments/:id/confirm-delivery
 =========================== */
@@ -891,13 +977,14 @@ exports.confirmDelivery = async (req, res) => {
 
 /* ===========================
    TECHNICIAN: MY REPAIRS — GET /api/shipments/assigned
-   Shipments assigned to the logged-in technician (admins see all
-   assigned shipments). Includes each shipment's timeline.
+   Shipments assigned to the logged-in technician. Admins see all
+   assigned shipments, or only their own with ?mine=true. Includes each
+   shipment's timeline.
 =========================== */
 exports.getAssignedRepairs = async (req, res) => {
   try {
     const [rows] =
-      req.user.role === "admin"
+      req.user.role === "admin" && req.query.mine !== "true"
         ? await db.query(
             "SELECT * FROM shipments WHERE technician_id IS NOT NULL ORDER BY id DESC",
           )
@@ -909,7 +996,7 @@ exports.getAssignedRepairs = async (req, res) => {
     const events = await lifecycle.getEvents(rows.map((r) => r.id));
     res.json(
       rows.map((r) => ({
-        ...decorate(r),
+        ...forViewer(decorate(r), req.user),
         events: events.filter((e) => Number(e.shipment_id) === Number(r.id)),
       })),
     );

@@ -29,6 +29,10 @@ const PROTECTED = [
   ["patch", "/api/bookings/1/assign", ["admin"]],
   ["patch", "/api/bookings/1/status", "any"],
   ["post", "/api/bookings/1/remote-session", ["admin", "technician"]],
+  ["post", "/api/bookings/1/take-in", ["admin", "technician"]],
+  ["post", "/api/shipments/1/specialist", ["admin"]],
+  ["get", "/api/services/all", ["admin"]],
+  ["put", "/api/services", ["admin"]],
   ["post", "/api/shipments", "any"],
   ["get", "/api/shipments", ["admin"]],
   ["get", "/api/shipments/user/a@b.com", "any"],
@@ -134,6 +138,7 @@ describe("public endpoints stay public", () => {
     ["get", "/api/diy-videos/published"],
     ["get", "/api/shipments/zones"],
     ["get", "/api/bookings/support-types"],
+    ["get", "/api/services"],
     ["get", "/api/health"],
     ["get", "/api/ratings/technician/1"],
   ])("%s %s", async (method, path) => {

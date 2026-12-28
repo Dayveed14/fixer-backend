@@ -1,9 +1,9 @@
 /* ===========================
    SLOT SERVICE — one appointment at a time
-   Calls and device pickups share one calendar, because the same person
-   handles both. A call takes 30 minutes. A pickup takes its one-hour
-   window plus an hour of travel, so nothing can start until 2 hours
-   after a pickup starts. Payments in progress hold their time too.
+   Calls, home/office visits and device pickups share one calendar,
+   because the same person handles them all. A call takes 30 minutes. A
+   visit takes 2 hours and a pickup 1 hour, each plus an hour of travel
+   afterwards. Payments in progress hold their time too.
 
    Opening checkout holds the time for HOLD_MINUTES, so two customers
    can't pay for the same slot. If someone pays after their hold has run
@@ -14,28 +14,19 @@
 
 const db = require("../config/db");
 const Slot = require("../models/Slot.model");
-const { PaymentError } = require("./paymentService");
+const { PaymentError, parseMetadata } = require("./paymentService");
 const { DURATION_MINUTES, availableSlots, parseTime } = require("../utils/schedule");
 
 const HOLD_MINUTES = 30;
 const LOCK_WAIT_SECONDS = 5;
-const PICKUP_TRAVEL_MINUTES = 60;
+const TRAVEL_MINUTES = 60;
 
 // How long each appointment keeps the calendar busy.
 const BLOCK_MINUTES = {
   booking: DURATION_MINUTES.booking,
-  pickup: DURATION_MINUTES.pickup + PICKUP_TRAVEL_MINUTES,
+  visit: DURATION_MINUTES.visit + TRAVEL_MINUTES,
+  pickup: DURATION_MINUTES.pickup + TRAVEL_MINUTES,
 };
-
-function parseMetadata(value) {
-  if (!value) return {};
-  if (typeof value === "object") return value;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return {};
-  }
-}
 
 const interval = (time, minutes) => {
   const start = parseTime(String(time ?? ""));
@@ -53,7 +44,8 @@ async function busyTimes(executor, date) {
   return [
     ...holds.map((row) => {
       const meta = parseMetadata(row.metadata);
-      const isCall = row.purpose === "booking";
+      const isPickup = row.purpose === "shipment";
+      const kind = isPickup ? "pickup" : meta.support_type === "visit" ? "visit" : "booking";
       return {
         type: "payment",
         id: row.reference,
@@ -61,8 +53,8 @@ async function busyTimes(executor, date) {
         userId: row.user_id,
         paid: row.status === "success",
         ...interval(
-          isCall ? meta.booking_time : meta.pickup_time,
-          isCall ? BLOCK_MINUTES.booking : BLOCK_MINUTES.pickup,
+          isPickup ? meta.pickup_time : meta.booking_time,
+          BLOCK_MINUTES[kind],
         ),
       };
     }),
@@ -70,7 +62,10 @@ async function busyTimes(executor, date) {
       type: "booking",
       id: row.id,
       reference: row.reference,
-      ...interval(row.start_time, Number(row.duration) || BLOCK_MINUTES.booking),
+      ...interval(
+        row.start_time,
+        row.support_type === "visit" ? BLOCK_MINUTES.visit : Number(row.duration) || BLOCK_MINUTES.booking,
+      ),
     })),
     ...pickups.map((row) => ({
       type: "shipment",

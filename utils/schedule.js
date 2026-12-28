@@ -35,9 +35,10 @@ const MAX_DAYS_AHEAD = 30;
 
 // How much notice we need before a slot.
 //  - booking: a technician has to be assigned before the call
-//  - pickup: a rider has to get to the customer
+//  - visit / pickup: we have to get to the customer
 const LEAD_MINUTES = {
   booking: 60,
+  visit: 120,
   pickup: 120,
 };
 
@@ -46,6 +47,7 @@ const LEAD_MINUTES = {
 // the latest and still finish by 17:00.
 const DURATION_MINUTES = {
   booking: 30,
+  visit: 120,
   pickup: 60,
 };
 

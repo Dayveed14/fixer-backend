@@ -29,7 +29,7 @@ npm run dev                   # http://localhost:4000, restarts on changes
 
 ### Bookings calendar
 
-Calls and pickups share one calendar with one appointment at a time
+Calls, visits and pickups share one calendar with one appointment at a time
 (`services/slotService.js`). Hours are in `utils/schedule.js`.
 
 ### Integration tests
@@ -189,6 +189,7 @@ Paid-but-unused payments and amount mismatches raise alerts (see Operations).
 | --- | --- | --- |
 | Accounts | `/api/users` | register, login, logout, me, change password; admin: list/create/edit/delete |
 | Bookings | `/api/bookings` | support types & slots (public), book (paid), assign, status, meeting links |
+| Services | `/api/services` | price list (public), edit (admin) |
 | Shipments | `/api/shipments` | zones & slots (public), pickup (paid), quote, approve/decline, repair result, delivery |
 | Payments | `/api/payments` | initialize, status, webhook; admin list + audit trail |
 | Pricing | `/api/pricing` | admin: support prices, pickup zones, settings |

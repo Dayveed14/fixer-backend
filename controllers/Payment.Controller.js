@@ -12,6 +12,7 @@ const {
   getSettings,
 } = require("../services/pricingService");
 const { ownsShipment } = require("../services/shipmentLifecycle");
+const { getBookableService } = require("../services/catalogueService");
 const { reserveSlot } = require("../services/slotService");
 const { validateSlot } = require("../utils/schedule");
 const db = require("../config/db");
@@ -24,10 +25,73 @@ function sendPaymentError(res, err, fallbackMessage) {
   return res.status(500).json({ message: "Internal Server Error" });
 }
 
+/**
+ * A named service, done remotely or at the customer's place. They pay
+ * labour, plus their area's transport fee for a visit. Where to go is
+ * stored with the payment, so nothing is lost if the browser closes.
+ */
+async function initializeServicePayment(req, res) {
+  const { service_id, mode, booking_date, booking_time, zone, address, phone } = req.body;
+  const isVisit = mode === "visit";
+
+  const service = await getBookableService(service_id, mode);
+  if (!service) {
+    return res.status(400).json({ message: "That service can't be booked this way. Please choose another option." });
+  }
+
+  const contactPhone = typeof phone === "string" ? phone.trim() : "";
+  if (contactPhone.length > 30 || contactPhone.replace(/\D/g, "").length < 10) {
+    return res.status(400).json({ message: "Please enter a phone number we can reach you on." });
+  }
+
+  const visit = {};
+  let transport = 0;
+  if (isVisit) {
+    const area = await getDispatchZone(zone);
+    if (!area) return res.status(400).json({ message: "Please choose your area in Abuja." });
+    const street = typeof address === "string" ? address.trim() : "";
+    if (street.length < 5 || street.length > 300) {
+      return res.status(400).json({ message: "Please enter the address we should come to (up to 300 characters)." });
+    }
+    transport = Number(area.fee);
+    Object.assign(visit, { zone: area.id, area: area.name, address: street });
+  }
+
+  const kind = isVisit ? "visit" : "booking";
+  const slot = validateSlot(booking_date, booking_time, kind);
+  if (!slot.ok) return res.status(400).json({ message: slot.message });
+
+  const intent = await reserveSlot(
+    { kind, date: slot.date, time: slot.time, userId: req.user.id },
+    (executor) =>
+      createPaymentIntent({
+        userId: req.user.id,
+        email: req.user.email,
+        purpose: "booking",
+        amountNaira: service.labour + transport,
+        metadata: {
+          support_type: mode,
+          booking_date: slot.date,
+          booking_time: slot.time,
+          service_id: service.id,
+          service_name: service.name,
+          labour: service.labour,
+          transport,
+          phone: contactPhone,
+          ...visit,
+        },
+        executor,
+      }),
+  );
+  return res.status(201).json({ ...intent, labour: service.labour, transport });
+}
+
 /* ===========================
    INITIALISE PAYMENT
    POST /api/payments/initialize
    Body (booking):  { purpose: "booking", support_type, booking_date, booking_time }
+   Body (service):  { purpose: "booking", service_id, mode: "remote" | "visit",
+                      booking_date, booking_time, phone, zone + address (visit) }
    Body (shipment): { purpose: "shipment", zone, pickup_date, pickup_time }
 
    The amount is computed here from config/pricing.js. The client gets
@@ -36,6 +100,10 @@ function sendPaymentError(res, err, fallbackMessage) {
 exports.initializePayment = async (req, res) => {
   try {
     const { purpose } = req.body || {};
+
+    if (purpose === "booking" && req.body.service_id) {
+      return await initializeServicePayment(req, res);
+    }
 
     if (purpose === "booking") {
       const { support_type, booking_date, booking_time } = req.body;

@@ -179,7 +179,8 @@ exports.createUser = async (req, res) => {
 
 /* ===========================
    GET TECHNICIANS
-   Powers the admin's technician-assignment dropdown.
+   Powers the admin's technician-assignment dropdown. An admin can add
+   ?assignable=true to include admins, who can take jobs themselves.
 =========================== */
 
 exports.getTechnicians = async (req, res) => {
@@ -189,8 +190,12 @@ exports.getTechnicians = async (req, res) => {
       req.user?.role === "admin"
         ? "id, first_name, last_name, email, phone, role, created_at"
         : "id, first_name, last_name";
+    const roles =
+      req.user?.role === "admin" && req.query.assignable === "true"
+        ? "role IN ('technician', 'admin')"
+        : "role = 'technician'";
     const [technicians] = await db.query(
-      `SELECT ${columns} FROM users WHERE role = 'technician' ORDER BY first_name ASC`,
+      `SELECT ${columns} FROM users WHERE ${roles} ORDER BY first_name ASC`,
     );
 
     return res.json(technicians);

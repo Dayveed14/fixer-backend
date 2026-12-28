@@ -11,6 +11,7 @@ const {
   startRemoteSession,
   getSupportTypes,
   getBookingSlots,
+  takeDeviceIn,
 } = require("../controllers/Booking.Controller");
 const { getVideoToken, getCallLink } = require("../controllers/Video.Controller");
 const { paymentFlowLimiter } = require("../middleware/rateLimit");
@@ -44,6 +45,9 @@ router.post(
   authorize("admin", "technician"),
   startRemoteSession,
 );
+
+// The device needs to leave a visit for repair.
+router.post("/:id/take-in", verifyToken, authorize("admin", "technician"), takeDeviceIn);
 
 // In-app video calls (LiveKit): a token to join this booking's call.
 router.post("/:id/video-token", verifyToken, authorize("admin", "technician", "user"), getVideoToken);
