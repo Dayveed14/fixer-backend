@@ -5,29 +5,53 @@ const ai = new GoogleGenAI({
 });
 
 // --------------------------------------------------
-// Generate content with retry
+// Models: the main one, then a lighter one if it's busy or slow.
+// They must be different models. (gemini-3.7-flash isn't: Google now
+// sends it to 3.8, so it's busy whenever 3.8 is.)
+//
+// FixBot gives up after AI_TIMEOUT_MS (20s) in total, so the main model
+// gets one short try and the fallback gets the time that's left.
 // --------------------------------------------------
 
-async function generateWithRetry(payload, retries = 3, delay = 1000) {
+const PRIMARY_TIMEOUT_MS = 9000;
+const FALLBACK_TIMEOUT_MS = 10000;
+
+const isBusy = (err) =>
+  [429, 500, 503].includes(err.status || err.code) ||
+  /unavailable|high demand|overloaded/i.test(err.message || "");
+
+async function askModel(model, contents, timeoutMs, thinkingConfig) {
+  const response = await ai.models.generateContent({
+    model,
+    contents,
+    config: {
+      responseMimeType: "application/json",
+      abortSignal: AbortSignal.timeout(timeoutMs),
+      ...(thinkingConfig && { thinkingConfig }),
+    },
+  });
+  return JSON.parse(String(response.text || "").trim());
+}
+
+async function generateDiagnosis(prompt) {
+  const primary = process.env.FIXBOT_AI_MODEL || "gemini-3.8-flash";
+  const fallback = process.env.FIXBOT_AI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+
   try {
-    return await ai.models.generateContent(payload);
+    // Less "thinking" than the default: quicker, and plenty for a first diagnosis.
+    return await askModel(primary, prompt, PRIMARY_TIMEOUT_MS, { thinkingLevel: "LOW" });
   } catch (err) {
-    const isTemporaryError =
-      err.status === 503 ||
-      err.code === 503 ||
-      /unavailable|high demand|overloaded/i.test(err.message || "");
+    console.warn(`FixBot: ${primary} failed (${err.message}). Trying ${fallback}...`);
+  }
 
-    if (retries > 0 && isTemporaryError) {
-      console.warn(
-        `Gemini temporarily unavailable. Retrying in ${delay}ms... (${retries} attempts left)`,
-      );
-
-      await new Promise((resolve) => setTimeout(resolve, delay));
-
-      return generateWithRetry(payload, retries - 1, delay * 2);
-    }
-
-    throw err;
+  const deadline = Date.now() + FALLBACK_TIMEOUT_MS;
+  try {
+    return await askModel(fallback, prompt, FALLBACK_TIMEOUT_MS);
+  } catch (err) {
+    const left = deadline - Date.now() - 1000;
+    if (!isBusy(err) || left < 3000) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return askModel(fallback, prompt, left);
   }
 }
 
@@ -98,49 +122,7 @@ Return ONLY valid JSON using this exact structure:
 }
 `;
 
-  try {
-    // --------------------------------------------------
-    // Primary model
-    // --------------------------------------------------
-
-    const response = await generateWithRetry({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-
-      config: {
-        responseMimeType: "application/json",
-      },
-    });
-
-    return JSON.parse(response.text.trim());
-  } catch (err) {
-    console.warn("Primary Gemini model failed. Trying fallback model...");
-
-    // --------------------------------------------------
-    // Fallback model
-    // --------------------------------------------------
-
-    try {
-      const fallbackResponse = await generateWithRetry(
-        {
-          model: "gemini-3.7-flash",
-          contents: prompt,
-
-          config: {
-            responseMimeType: "application/json",
-          },
-        },
-        2,
-        1000,
-      );
-
-      return JSON.parse(fallbackResponse.text.trim());
-    } catch (fallbackError) {
-      console.error("Gemini Error:", fallbackError);
-
-      throw fallbackError;
-    }
-  }
+  return generateDiagnosis(prompt);
 }
 
 module.exports = analyzeIssue;
