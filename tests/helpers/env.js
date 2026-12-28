@@ -33,3 +33,4 @@ process.env.CONTENT_RATE_LIMIT ??= "10000";
 process.env.LIVEKIT_URL = "wss://fixer-test.livekit.cloud";
 process.env.LIVEKIT_API_KEY = "APItestkey";
 process.env.LIVEKIT_API_SECRET = "test-livekit-secret-that-is-long-enough-123";
+process.env.CACHE_MS ??= "0";

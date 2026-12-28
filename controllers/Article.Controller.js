@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const publishedLists = require("../services/publishedLists");
 const { deleteAssetByUrl } = require("../config/cloudinary");
 const { publishable } = require("../utils/validate");
 
@@ -60,6 +61,7 @@ exports.createArticle = async (req, res) => {
       image_alt,
     ]);
 
+    publishedLists.clear();
     res.status(201).json({
       message: "Article created.",
       slug,
@@ -252,6 +254,7 @@ exports.updateArticle = async (req, res) => {
       }
     }
 
+    publishedLists.clear();
     return res.json({
       success: true,
       message: "Article updated successfully",
@@ -288,6 +291,7 @@ exports.deleteArticle = async (req, res) => {
       await deleteAssetByUrl(imageUrl);
     }
 
+    publishedLists.clear();
     res.json({
       message: "Article deleted",
     });
@@ -300,29 +304,7 @@ exports.deleteArticle = async (req, res) => {
 
 exports.getPublishedArticles = async (req, res) => {
   try {
-    const [articles] = await db.query(`
-      SELECT
-        articles.id,
-        articles.title,
-        articles.slug,
-        articles.excerpt,
-        articles.hero_image,
-        articles.image_alt,
-        articles.category,
-        articles.tags,
-        articles.views,
-        articles.created_at,
-        CONCAT(users.first_name, ' ', users.last_name) AS author
-
-      FROM articles
-
-      INNER JOIN users
-        ON users.id = articles.author_id
-
-      WHERE articles.status = 'published'
-
-      ORDER BY articles.created_at DESC
-    `);
+    const articles = await publishedLists.articles();
 
     res.status(200).json(articles);
   } catch (err) {

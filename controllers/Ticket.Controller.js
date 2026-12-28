@@ -1,8 +1,29 @@
 const db = require("../config/db");
-const { parseLimit, textProblem } = require("../utils/validate");
+const { parseId, parseLimit, textProblem } = require("../utils/validate");
 
 const TICKET_STATUSES = ["Open", "In Progress", "Completed", "Pending"];
 const TICKET_PRIORITIES = ["Low", "Medium", "High"];
+
+/** An id for a person who doesn't exist. */
+const unknownPerson = (err) => err.code === "ER_NO_REFERENCED_ROW_2" || err.code === "ER_NO_REFERENCED_ROW";
+
+const isBlank = (value) => value === undefined || value === null || value === "";
+
+/** Checks the parts of a ticket that go straight into the database. */
+function ticketProblem(body, required = true) {
+  const text = textProblem(body, { customer_name: [120, required], issue: [2000, required], device: [120, false] });
+  if (text) return text;
+  for (const field of ["customer_id", "technician_id"]) {
+    if (!isBlank(body?.[field]) && (typeof body[field] === "object" || !parseId(body[field]))) return `Invalid ${field}.`;
+  }
+  if (!isBlank(body?.amount)) {
+    const amount = Number(body.amount);
+    if (typeof body.amount === "object" || typeof body.amount === "boolean" || !(amount >= 0 && amount <= 100000000)) {
+      return "amount must be a positive number.";
+    }
+  }
+  return null;
+}
 
 /* ===========================
    CREATE TICKET
@@ -26,11 +47,7 @@ exports.createTicket = async (req, res) => {
       });
     }
 
-    const problem = textProblem(req.body, {
-      customer_name: [120, true],
-      issue: [2000, true],
-      device: [120, false],
-    });
+    const problem = ticketProblem(req.body);
     if (problem) {
       return res.status(400).json({ message: problem });
     }
@@ -84,6 +101,7 @@ exports.createTicket = async (req, res) => {
       ticket_code,
     });
   } catch (error) {
+    if (unknownPerson(error)) return res.status(400).json({ message: "That customer or technician doesn't exist." });
     console.error(error);
 
     return res.status(500).json({
@@ -180,7 +198,9 @@ exports.getTickets = async (req, res) => {
 exports.updateTicketStatus = async (req, res) => {
   try {
     const { id } = req.params;
-    const { status, amount } = req.body;
+    const { status, amount } = req.body || {};
+    const problem = ticketProblem({ amount }, false);
+    if (problem) return res.status(400).json({ message: problem });
 
     const allowedStatuses = ["Open", "In Progress", "Completed", "Pending"];
 
@@ -217,10 +237,6 @@ exports.updateTicketStatus = async (req, res) => {
       WHERE id = ?
     `;
 
-    if (amount !== undefined && amount !== null && amount !== "" && !(Number(amount) >= 0)) {
-      return res.status(400).json({ message: "amount must be a positive number." });
-    }
-
     await db.query(sql, [status, amount === "" || amount === undefined ? null : amount, id]);
 
     return res.json({
@@ -242,10 +258,12 @@ exports.updateTicketStatus = async (req, res) => {
 exports.assignTechnician = async (req, res) => {
   try {
     const { id } = req.params;
-    const { technician_id } = req.body;
+    const { technician_id } = req.body || {};
+    const problem = ticketProblem({ technician_id }, false);
+    if (problem) return res.status(400).json({ message: problem });
 
     await db.query("UPDATE tickets SET technician_id = ? WHERE id = ?", [
-      technician_id,
+      technician_id || null,
       id,
     ]);
 
@@ -253,6 +271,7 @@ exports.assignTechnician = async (req, res) => {
       message: "Technician assigned",
     });
   } catch (error) {
+    if (unknownPerson(error)) return res.status(400).json({ message: "That customer or technician doesn't exist." });
     console.error(error);
 
     return res.status(500).json({
@@ -280,7 +299,7 @@ exports.updateTicket = async (req, res) => {
       status,
       amount,
       technician_id,
-    } = req.body;
+    } = req.body || {};
 
     const allowedStatuses = ["Open", "In Progress", "Completed", "Pending"];
     const allowedPriorities = ["Low", "Medium", "High"];
@@ -302,6 +321,9 @@ exports.updateTicket = async (req, res) => {
         message: "customer_name and issue are required.",
       });
     }
+
+    const problem = ticketProblem(req.body);
+    if (problem) return res.status(400).json({ message: problem });
 
     const [result] = await db.query(
       `
@@ -338,6 +360,7 @@ exports.updateTicket = async (req, res) => {
       message: "Ticket updated",
     });
   } catch (error) {
+    if (unknownPerson(error)) return res.status(400).json({ message: "That customer or technician doesn't exist." });
     console.error(error);
 
     return res.status(500).json({

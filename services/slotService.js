@@ -38,8 +38,7 @@ async function busyTimes(executor, date) {
   // Holds are read FIRST: if a payment turns into a booking between
   // these queries, we see it twice rather than not at all.
   const holds = await Slot.findHolds(executor, date, HOLD_MINUTES);
-  const calls = await Slot.findBookedCalls(executor, date);
-  const pickups = await Slot.findBookedPickups(executor, date);
+  const [calls, pickups] = await Promise.all([Slot.findBookedCalls(executor, date), Slot.findBookedPickups(executor, date)]);
 
   return [
     ...holds.map((row) => {

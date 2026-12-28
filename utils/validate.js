@@ -47,7 +47,8 @@ function parseLimit(value, max = 100) {
 /** Positive integer id from a route param, or null. */
 function parseId(value) {
   const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : null;
+  // 2147483647 is the largest id the database can hold.
+  return Number.isInteger(n) && n > 0 && n <= 2147483647 ? n : null;
 }
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

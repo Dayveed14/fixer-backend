@@ -121,8 +121,13 @@ async function loadPricing() {
 
 async function getPricing() {
   if (cache && Date.now() - cacheAt < CACHE_MS) return cache;
-  cache = await loadPricing();
-  cacheAt = Date.now();
+  try {
+    cache = await loadPricing();
+    cacheAt = Date.now();
+  } catch (err) {
+    if (!cache) throw err;
+    console.error("Using the last known prices:", err.message);
+  }
   return cache;
 }
 

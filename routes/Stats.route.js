@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+require("../utils/numericParams")(router, "userId", "technicianId");
 
 const {
   getDashboardStats,

@@ -10,6 +10,7 @@ const crypto = require("crypto");
 const automation = require("../services/contentAutomation");
 const ContentRun = require("../models/ContentRun.model");
 const starter = require("../services/starterArticles");
+const publishedLists = require("../services/publishedLists");
 
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest();
 
@@ -87,6 +88,7 @@ exports.addStarterArticles = async (req, res) => {
     // Cover photos when Pixabay is set up (the admin can say no).
     const photos = Boolean(process.env.PIXABAY_API_KEY) && req.body?.photos !== false;
     const { added, skipped } = await starter.seedStarterArticles({ photos, log: () => {} });
+    publishedLists.clear();
     return res.status(added.length ? 201 : 200).json({ added: added.length, skipped: skipped.length, photos });
   } catch (err) {
     if (/No admin account/.test(err.message)) return res.status(409).json({ code: "NO_AUTHOR", message: err.message });

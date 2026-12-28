@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const publishedLists = require("../services/publishedLists");
 const { deleteAssetByUrl, getVideoThumbnail } = require("../config/cloudinary");
 const { publishable } = require("../utils/validate");
 
@@ -65,6 +66,7 @@ exports.createVideo = async (req, res) => {
       author_id,
     ]);
 
+    publishedLists.clear();
     res.status(201).json({
       message: "Video created.",
       slug,
@@ -219,6 +221,7 @@ status=?
       await deleteAssetByUrl(oldVideoUrl);
     }
 
+    publishedLists.clear();
     res.json({
       message: "Video updated",
     });
@@ -255,6 +258,7 @@ exports.deleteVideo = async (req, res) => {
       await deleteAssetByUrl(videoUrl);
     }
 
+    publishedLists.clear();
     res.json({
       message: "Video deleted",
     });
@@ -267,32 +271,7 @@ exports.deleteVideo = async (req, res) => {
 
 exports.getPublishedVideos = async (req, res) => {
   try {
-    const [videos] = await db.query(`
-      SELECT
-        diy_videos.id,
-        diy_videos.title,
-        diy_videos.slug,
-        diy_videos.excerpt,
-        diy_videos.video_url,
-        diy_videos.thumbnail_url,
-        diy_videos.category,
-        diy_videos.tags,
-        diy_videos.views,
-        diy_videos.created_at,
-        users.first_name,
-        users.last_name
-
-      FROM diy_videos
-
-      INNER JOIN users
-        ON users.id = diy_videos.author_id
-
-      WHERE diy_videos.status = 'published'
-
-      ORDER BY diy_videos.created_at DESC
-
-      LIMIT 4
-    `);
+    const videos = await publishedLists.videos();
 
     res.status(200).json(videos);
   } catch (err) {

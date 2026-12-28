@@ -35,7 +35,6 @@
     "meshcentral": "^1.2.4",
     "multer": "^2.2.0",
     "mysql2": "^3.22.6",
-    "nodemailer": "^9.0.3",
     "resend": "^6.28.1"
   },
   "devDependencies": {

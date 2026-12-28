@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+require("../utils/numericParams")(router, "id");
 
 const { videoUpload: upload } = require("../middleware/upload");
 const uploadToCloudinary = require("../middleware/cloudinaryUpload");

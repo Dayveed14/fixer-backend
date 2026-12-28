@@ -1,5 +1,5 @@
 const db = require("../config/db");
-const { parseLimit } = require("../utils/validate");
+const { parseId, parseLimit } = require("../utils/validate");
 const { generateInviteLink } = require("../services/meshCentralService");
 const createNotification = require("../services/notificationService");
 const sendMail = require("../services/mailService");
@@ -576,7 +576,7 @@ exports.assignTechnician = async (req, res) => {
 
   try {
     const { id } = req.params;
-    const { technician_id } = req.body;
+    const technician_id = parseId(req.body?.technician_id);
 
     if (!technician_id) {
       connection.release();

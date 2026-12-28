@@ -7,11 +7,12 @@
 const Service = require("../models/Service.model");
 const { SERVICES } = require("../config/services");
 const { PricingValidationError } = require("./pricingService");
+const memo = require("../utils/memo");
 
 const LIMITS = { labour: [500, 1000000], name: 120, category: 40, note: 300, items: 100 };
 const SERVICE_ID = /^[a-z0-9_]{2,40}$/;
 
-async function listServices() {
+async function loadServices() {
   const rows = await Service.findAll();
   if (!rows.length) return SERVICES.map((s, i) => ({ ...s, active: true, sort_order: i }));
   return rows.map((r) => ({
@@ -27,6 +28,8 @@ async function listServices() {
     sort_order: Number(r.sort_order) || 0,
   }));
 }
+
+const listServices = memo(loadServices);
 
 const listActiveServices = async () => (await listServices()).filter((s) => s.active);
 
@@ -75,6 +78,7 @@ async function saveServices(items, adminId) {
   });
 
   await Service.saveAll(clean, adminId);
+  listServices.clear();
   return listServices();
 }
 

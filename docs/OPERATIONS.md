@@ -41,9 +41,14 @@ npm run db:backup                 # → backups/<db>-<UTC time>.sql.gz + .sha256
 - Consistent snapshot without locking the site (`--single-transaction`).
 - Fails if the dump is incomplete.
 - `.github/workflows/backup.yml` runs nightly once these repository secrets are
-  set: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`. Each backup is
-  kept 14 days as a private workflow artifact. Also keep a weekly copy somewhere
-  else (Google Drive, S3): backups contain customer data, so store them privately.
+  set: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` and
+  `BACKUP_PASSPHRASE`. Until then it fails on purpose, so you know there's no
+  backup. Each backup is encrypted and kept for 14 days as a workflow artifact.
+- To open one: download it from the run's page, unzip it, then
+  `BACKUP_PASSPHRASE=… bash scripts/decrypt-backup.sh <file>.sql.gz.enc`
+  and restore the `.sql.gz` as below.
+- Keep the passphrase somewhere safe outside GitHub, and a weekly copy of a
+  backup somewhere else (Google Drive, S3).
 - Before every migration: take a manual backup.
 
 ## Restoring

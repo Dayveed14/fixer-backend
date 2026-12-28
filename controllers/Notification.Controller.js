@@ -17,8 +17,9 @@ exports.getNotifications = async (req, res) => {
     const role = req.user.role;
     const limit = parseLimit(req.query.limit, 100) || 20;
 
-    const [notifications] = await db.query(
-      `
+    const [[notifications], [[{ unread }]]] = await Promise.all([
+      db.query(
+        `
         SELECT
           id, user_id, role, type, title, message,
           reference_id, reference_type, is_read, created_at
@@ -27,18 +28,18 @@ exports.getNotifications = async (req, res) => {
         ORDER BY created_at DESC
         LIMIT ?
       `,
-      [userId, role, limit],
-    );
-
-    const [[{ unread }]] = await db.query(
-      `
+        [userId, role, limit],
+      ),
+      db.query(
+        `
         SELECT COUNT(*) AS unread
         FROM notifications
         WHERE ((user_id = ?) OR (user_id IS NULL AND role = ?))
           AND is_read = 0
       `,
-      [userId, role],
-    );
+        [userId, role],
+      ),
+    ]);
 
     return res.json({ notifications, unread });
   } catch (error) {

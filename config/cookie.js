@@ -20,4 +20,21 @@ const cookieOptions = {
   path: "/",
 };
 
-module.exports = { COOKIE_NAME, cookieOptions };
+// The website and this API are on different domains, so browsers that block
+// third-party cookies would drop the session. "Partitioned" lets the ones
+// that support it (Chrome, Edge, recent Safari) keep it for fixerng.app only.
+const sessionOptions = cookieOptions.secure ? { ...cookieOptions, partitioned: true } : cookieOptions;
+
+function clearSession(res) {
+  // Both kinds: people signed in before "Partitioned" have the plain one.
+  const { maxAge, ...plain } = cookieOptions;
+  res.clearCookie(COOKIE_NAME, plain);
+  if (sessionOptions.partitioned) res.clearCookie(COOKIE_NAME, { ...plain, partitioned: true });
+}
+
+function setSession(res, token) {
+  if (sessionOptions.partitioned) clearSession(res); // no leftover older session
+  res.cookie(COOKIE_NAME, token, sessionOptions);
+}
+
+module.exports = { COOKIE_NAME, cookieOptions, setSession, clearSession };

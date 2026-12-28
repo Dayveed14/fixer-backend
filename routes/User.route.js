@@ -1,6 +1,7 @@
 const express = require("express");
 
 const router = express.Router();
+require("../utils/numericParams")(router, "id");
 
 const {
   registerUser,
@@ -22,6 +23,7 @@ const { verifyToken, authorize } = require("../middleware/auth");
 const { forgotPassword, verifyResetToken, resetPassword } = require("../controllers/PasswordReset.Controller");
 const {
   loginLimiter,
+  loginIpLimiter,
   registerLimiter,
   passwordLimiter,
   avatarLimiter,
@@ -31,7 +33,7 @@ const {
 
 router.post("/register", registerLimiter, registerUser);
 
-router.post("/login", loginLimiter, loginUser);
+router.post("/login", loginIpLimiter, loginLimiter, loginUser);
 
 router.post("/logout", logoutUser);
 

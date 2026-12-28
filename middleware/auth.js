@@ -1,5 +1,5 @@
 const jwt = require("jsonwebtoken");
-const { COOKIE_NAME, cookieOptions } = require("../config/cookie");
+const { COOKIE_NAME, clearSession } = require("../config/cookie");
 const { getSessionState } = require("../services/sessionService");
 
 function readToken(req) {
@@ -14,7 +14,7 @@ function readToken(req) {
 
 function reject(res, fromCookie, message) {
   // A dead cookie is cleared so the browser stops sending it.
-  if (fromCookie) res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: undefined });
+  if (fromCookie) clearSession(res);
   return res.status(401).json({ message });
 }
 

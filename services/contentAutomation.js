@@ -14,6 +14,7 @@
    day of slack), and a database lock stops two runs overlapping.
    Admins can also run either part now from the admin pages.
 =========================== */
+const publishedLists = require("./publishedLists");
 const db = require("../config/db");
 const Article = require("../models/Article.model");
 const DiyVideo = require("../models/DiyVideo.model");
@@ -155,6 +156,7 @@ async function createArticle({ trigger = "admin" } = {}) {
       entityIds: [id],
     });
 
+    publishedLists.clear();
     if (status === "published") await refreshWebsite();
     await notifyAdmin(
       status === "published" ? `New article published: ${draft.title}` : `New article draft: ${draft.title}`,

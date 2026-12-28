@@ -1,7 +1,7 @@
 const db = require("../config/db");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
-const { COOKIE_NAME, cookieOptions } = require("../config/cookie");
+const { setSession, clearSession } = require("../config/cookie");
 const { isEmail, isText, passwordProblem, textProblem } = require("../utils/validate");
 const { invalidateSession } = require("../services/sessionService");
 const { selectWithAvatar } = require("../models/User.model");
@@ -25,7 +25,7 @@ function issueSession(res, user) {
     process.env.JWT_SECRET,
     { expiresIn: "1d", algorithm: "HS256" },
   );
-  res.cookie(COOKIE_NAME, token, cookieOptions);
+  setSession(res, token);
   return token;
 }
 
@@ -93,6 +93,9 @@ exports.registerUser = async (req, res) => {
       message: "Registration Successful",
     });
   } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(400).json({ message: "Email already exists." });
+    }
     console.error(error);
 
     return res.status(500).json({
@@ -172,6 +175,9 @@ exports.createUser = async (req, res) => {
       message: "User created successfully",
     });
   } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(400).json({ message: "Email already exists." });
+    }
     console.error(error);
 
     return res.status(500).json({
@@ -287,7 +293,7 @@ exports.loginUser = async (req, res) => {
    itself, so it has to ask the server to do it.
 =========================== */
 exports.logoutUser = async (req, res) => {
-  res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: undefined });
+  clearSession(res);
 
   return res.json({ message: "Logged out." });
 };
@@ -488,7 +494,7 @@ exports.updateUser = async (req, res) => {
 
     await db.query(
       "UPDATE users SET first_name = ?, last_name = ?, phone = ?, role = ? WHERE id = ?",
-      [first_name.trim(), last_name.trim(), phone ? String(phone).trim() : null, nextRole, target.id],
+      [String(first_name).trim(), String(last_name).trim(), phone ? String(phone).trim() : null, nextRole, target.id],
     );
 
     if (nextRole !== target.role) invalidateSession(target.id);

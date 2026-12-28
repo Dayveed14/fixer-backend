@@ -1,9 +1,17 @@
 name: Database backup
 
-# Nightly backup of the production database, kept as a private workflow
-# artifact for 14 days. Does nothing until the DB_* secrets are added
-# (Settings → Secrets and variables → Actions). The restore is checked
-# monthly by the verify job.
+# Nightly backup of the live database, ENCRYPTED, kept as a workflow
+# artifact for 14 days. The encryption matters: anyone with a GitHub
+# account can download artifacts from a public repository.
+#
+# Set up once (Settings → Secrets and variables → Actions):
+#   DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME   same as on Render
+#   BACKUP_PASSPHRASE   long and random. Keep a copy somewhere safe: a
+#                       backup can't be opened without it.
+# The run fails (and GitHub emails you) until that's done, so a missing
+# backup can't look like a good one.
+#
+# To open one, see "Backups" in docs/OPERATIONS.md.
 on:
   schedule:
     - cron: "17 1 * * *" # 02:17 Lagos time
@@ -19,18 +27,24 @@ jobs:
       DB_USER: ${{ secrets.DB_USER }}
       DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
       DB_NAME: ${{ secrets.DB_NAME }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Skip when secrets aren't configured
-        id: check
+      - uses: actions/checkout@v5
+      - name: Check the secrets are set
         run: |
-          if [ -z "$DB_HOST" ]; then echo "No DB secrets — skipping."; echo "skip=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Back up
-        if: steps.check.outputs.skip != 'true'
-        run: BACKUP_DIR=backups bash scripts/backup-db.sh
-      - uses: actions/upload-artifact@v4
-        if: steps.check.outputs.skip != 'true'
+          for name in DB_HOST DB_USER DB_PASSWORD DB_NAME BACKUP_PASSPHRASE; do
+            if [ -z "${!name}" ]; then
+              echo "::error::No backup was made: the $name secret isn't set (Settings → Secrets and variables → Actions)."
+              exit 1
+            fi
+          done
+      - name: Back up and encrypt
+        run: |
+          BACKUP_DIR=plain bash scripts/backup-db.sh
+          bash scripts/encrypt-backup.sh plain backups
+      - uses: actions/upload-artifact@v5
         with:
           name: db-backup-${{ github.run_id }}
-          path: backups/
+          path: backups/*.enc
+          if-no-files-found: error
           retention-days: 14

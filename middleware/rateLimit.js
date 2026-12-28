@@ -41,14 +41,29 @@ const paymentFlowLimiter = rateLimit({
   },
 });
 
-// Login: brute-force protection. 10 attempts per 15 minutes per IP is
-// enough for someone who mistypes their password a few times, tight for
-// a script trying to guess one.
+// Login: brute-force protection. 10 attempts per 15 minutes for one
+// account from one IP, and 100 for the IP as a whole: Nigerian mobile
+// networks put many customers behind the same IP, so strangers mustn't
+// use up each other's attempts.
+const loginIpLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  limit: envInt("LOGIN_IP_RATE_LIMIT", 100),
+  standardHeaders: false,
+  legacyHeaders: false,
+  message: {
+    message: "Too many login attempts. Please try again in a little while.",
+  },
+});
+
 const loginLimiter = rateLimit({
   windowMs: FIFTEEN_MINUTES,
   limit: envInt("LOGIN_RATE_LIMIT", 10),
   standardHeaders: true,
   legacyHeaders: false,
+  keyGenerator: (req) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase().slice(0, 160) : "";
+    return `${ipKeyGenerator(req.ip)}|${email}`;
+  },
   message: {
     message: "Too many login attempts. Please try again in a little while.",
   },
@@ -136,6 +151,7 @@ module.exports = {
   contactLimiter,
   paymentFlowLimiter,
   loginLimiter,
+  loginIpLimiter,
   registerLimiter,
   diagnosisLimiter,
   passwordLimiter,

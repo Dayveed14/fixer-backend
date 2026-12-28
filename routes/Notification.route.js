@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+require("../utils/numericParams")(router, "id");
 
 const {
   getNotifications,

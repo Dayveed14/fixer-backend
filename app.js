@@ -21,6 +21,7 @@ const diyVideoApi = require("./routes/DiyVideo.route");
 const contactApi = require("./routes/Contact.route");
 const shipmentApi = require("./routes/Shipment.route");
 const statsApi = require("./routes/Stats.route");
+const incomeApi = require("./routes/Income.route");
 const bookingApi = require("./routes/Booking.route");
 const ratingApi = require("./routes/Rating.route");
 const deviceApi = require("./routes/Device.route");
@@ -33,8 +34,10 @@ const automationApi = require("./routes/Automation.route");
 
 const db = require("./config/db");
 const monitor = require("./services/monitor");
+const securityHeaders = require("./middleware/securityHeaders");
 
 const app = express();
+app.disable("x-powered-by");
 
 // Required for accurate per-IP rate limiting behind Render's reverse proxy —
 // without this, express-rate-limit either can't tell clients apart or
@@ -45,6 +48,8 @@ app.set("trust proxy", 1);
 const PORT = process.env.PORT || 4000;
 
 /* Middleware */
+
+app.use(securityHeaders);
 
 // Counts requests and alerts on bursts of server errors.
 app.use(monitor.requestMonitor);
@@ -147,6 +152,7 @@ app.use("/api/diy-videos", diyVideoApi);
 app.use("/api/contact", contactApi);
 app.use("/api/shipments", shipmentApi);
 app.use("/api/stats", statsApi);
+app.use("/api/income", incomeApi);
 
 app.use("/api/tickets", ticketApi);
 app.use("/api/bookings", bookingApi);
@@ -172,7 +178,7 @@ app.use("/api/diagnosis", diagnosisApi);
 
 app.get("/", (req, res) => {
   res.json({
-    message: "SupportHub API Running...",
+    message: "Fixer API",
   });
 });
 
@@ -209,6 +215,11 @@ app.use((err, req, res, next) => {
 
   if (err.message === "Not allowed by CORS") {
     return res.status(403).json({ message: "Origin not allowed." });
+  }
+
+  // Broken addresses (e.g. /api/articles/%E0%A4%A) and similar.
+  if (err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ message: "That request isn't valid." });
   }
 
   console.error(err);

@@ -1,5 +1,7 @@
 const request = require("supertest");
+jest.mock("../../services/incomeService", () => ({ report: jest.fn() }));
 const { app, db, authHeader } = require("../helpers/testApp");
+const income = require("../../services/incomeService");
 
 beforeEach(() => {
   db.__reset();
@@ -26,9 +28,8 @@ describe("GET /api/stats/dashboard (admin-only)", () => {
       .mockResolvedValueOnce([[{ totalDevices: 20 }]])
       .mockResolvedValueOnce([[{ unassignedBookings: 1 }]])
       .mockResolvedValueOnce([[{ repairsToday: 2 }]])
-      .mockResolvedValueOnce([[{ pendingPaidRepairs: 5 }]])
-      .mockResolvedValueOnce([[{ currentMonthRevenue: 50000 }]])
-      .mockResolvedValueOnce([[{ lastMonthRevenue: 40000 }]]);
+      .mockResolvedValueOnce([[{ pendingPaidRepairs: 5 }]]);
+    income.report.mockResolvedValue({ totals: { income: 50000, paid: 62000 }, previous_income: 40000, change_percent: 25 });
 
     const res = await request(app)
       .get("/api/stats/dashboard")
@@ -40,7 +41,7 @@ describe("GET /api/stats/dashboard (admin-only)", () => {
     // unassigned bookings + paid repairs not yet delivered
     expect(res.body.pendingApprovals).toBe(6);
     expect(res.body.unassignedCalls).toBe(6); // kept for older dashboards
-    expect(res.body.revenueChangePercent).toBe(25);
+    expect(res.body).toMatchObject({ income: 50000, revenue: 62000, incomeChangePercent: 25 });
   });
 });
 

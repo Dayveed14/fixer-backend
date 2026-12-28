@@ -51,7 +51,14 @@ router.get("/ready", async (req, res) => {
 // fresh payment-health check.
 router.get("/metrics", verifyToken, authorize("admin"), async (req, res) => {
   const payments = await monitor.checkPaymentHealth();
-  res.json({ ...monitor.snapshot(), payments });
+  res.json({
+    ...monitor.snapshot(),
+    payments,
+    // Should be your own public IP. If it isn't, "trust proxy" in app.js
+    // is wrong and visitors are sharing each other's rate limits.
+    your_ip: req.ip,
+    forwarded_for: req.headers["x-forwarded-for"] || null,
+  });
 });
 
 module.exports = router;
