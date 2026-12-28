@@ -22,6 +22,7 @@ const escapeHtml = require("../utils/escapeHtml");
 const videoService = require("../services/videoService");
 const Booking = require("../models/Booking.model");
 const lifecycle = require("../services/shipmentLifecycle");
+const { visitRefund } = require("../utils/refunds");
 
 const TYPE_LABELS = {
   voice: "Voice call",
@@ -335,7 +336,7 @@ exports.createBooking = async (req, res) => {
                   ${visitHtml}
                   ${paidHtml}
                   <p>We'll assign a technician shortly.</p>
-                  ${isVisit ? "<p>If your job needs a part, we'll confirm its price with you before we come. To move or cancel your visit, contact us as early as you can.</p>" : ""}
+                  ${isVisit ? "<p>If your job needs a part, we'll confirm its price with you before we come. Cancel by the day before for a full refund. If you cancel on the day, we keep the transport fee and refund the labour.</p>" : ""}
                   ${meetingUrl ? `<p><strong>Your video call happens right inside Fixer.</strong> At your booked time, open <a href="${meetingUrl}">your call page</a> (it opens 15 minutes before) and allow your camera and microphone.</p>` : ""}
                   <p>Thank you,<br/>Fixer Support</p>
                   `,
@@ -833,7 +834,7 @@ exports.updateBookingStatus = async (req, res) => {
 
       const [[booking]] = await db.query(
         `SELECT user_id, booking_reference, status, support_type, service_name,
-                booking_date, booking_time, amount
+                booking_date, booking_time, amount, labour_amount, payment_reference
            FROM bookings WHERE id = ?`,
         [id],
       );
@@ -884,7 +885,12 @@ exports.updateBookingStatus = async (req, res) => {
     // Nobody should set off for a visit the customer has called off.
     if (cancelledByCustomer) {
       const b = cancelledByCustomer;
-      const text = `${b.booking_reference} (${typeLabel(b)}) on ${dayText(b.booking_date)} at ${timeText(b.booking_time)} was cancelled by the customer. They had paid ₦${Number(b.amount || 0).toLocaleString()}; refund it in Paystack if due.`;
+      const refund = b.support_type === "visit" ? visitRefund(b) : null;
+      const refundText =
+        refund === null
+          ? "Refund it in Paystack if due."
+          : `Refund ₦${refund.toLocaleString()} in Paystack${refund < Number(b.amount) ? " (cancelled on the day, so transport is kept)" : ""}.`;
+      const text = `${b.booking_reference} (${typeLabel(b)}) on ${dayText(b.booking_date)} at ${timeText(b.booking_time)} was cancelled by the customer. They paid ₦${Number(b.amount || 0).toLocaleString()} (payment ${b.payment_reference}). ${refundText}`;
       try {
         await createNotification({
           role: "admin",

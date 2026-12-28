@@ -66,7 +66,9 @@ it("up → down → up restores the exact schema at every step", async () => {
 
   for (const file of files) await run(file);
   expect(await schema()).toBe(fullyMigrated);
-});
+  // Dozens of ALTER TABLEs, each saved to disk: slow on CI's MySQL, and it
+  // grows with every migration.
+}, 180000);
 
 it("rolling back the repair lifecycle refuses while repair payments exist", async () => {
   await conn.query(

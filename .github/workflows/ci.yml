@@ -15,8 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -39,7 +39,10 @@ jobs:
           MARIADB_ROOT_PASSWORD: fixer
         ports:
           - 3306:3306
+        # The database lives in memory: it's thrown away after the run, and
+        # saving to the runner's disk made MySQL 8 too slow.
         options: >-
+          --tmpfs /var/lib/mysql
           --health-cmd="mysqladmin ping -h 127.0.0.1 -pfixer || mariadb-admin ping -h 127.0.0.1 -pfixer"
           --health-interval=5s
           --health-timeout=5s
@@ -52,8 +55,8 @@ jobs:
       DB_NAME: fixer_integration
       DB_SSL: "false"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -70,8 +73,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm

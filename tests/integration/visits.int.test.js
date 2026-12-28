@@ -202,6 +202,7 @@ describe("doing the job", () => {
     expect((await api("patch", `/api/bookings/${id}/status`, ada, { status: "cancelled" })).status).toBe(200);
     expect(await count("notifications", "role = 'admin' AND title = 'Booking cancelled by customer'")).toBe(1);
     expect(sendMail.mock.calls[0][0].subject).toMatch(/^Cancelled: #BK/);
+    expect(sendMail.mock.calls[0][0].html).toContain("Refund ₦9,000 in Paystack."); // cancelled before the day
     expect((await init(ben)).status).toBe(201);
     expect((await api("patch", `/api/bookings/${id}/status`, ada, { status: "cancelled" })).status).toBe(409);
   });
