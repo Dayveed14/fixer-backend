@@ -1,6 +1,6 @@
 /* ===========================
    USER MODEL
-   Database access for accounts used by password reset.
+   Database access for accounts: password reset, profile photos.
    (Older user queries still live in User.Controller.js.)
 =========================== */
 const db = require("../config/db");
@@ -49,4 +49,24 @@ async function findContentAuthor(email = process.env.CONTENT_AUTHOR_EMAIL, execu
   return rows[0] || null;
 }
 
-module.exports = { findByEmail, setPasswordAndEndSessions, findContentAuthor };
+/**
+ * SELECT from users including avatar_url. Until the 2026-12-28b
+ * migration has run, the same rows come back without it.
+ */
+async function selectWithAvatar(columns, rest, params = [], executor = db) {
+  try {
+    return await executor.query(`SELECT ${columns}, avatar_url FROM users ${rest}`, params);
+  } catch (err) {
+    if (err.code !== "ER_BAD_FIELD_ERROR") throw err;
+    return executor.query(`SELECT ${columns} FROM users ${rest}`, params);
+  }
+}
+
+/** Sets (or clears, with null) a person's photo. Returns the link it replaced. */
+async function setAvatar(userId, url, executor = db) {
+  const [rows] = await executor.query("SELECT avatar_url FROM users WHERE id = ?", [userId]);
+  await executor.query("UPDATE users SET avatar_url = ? WHERE id = ?", [url, userId]);
+  return rows[0]?.avatar_url || null;
+}
+
+module.exports = { findByEmail, setPasswordAndEndSessions, findContentAuthor, selectWithAvatar, setAvatar };

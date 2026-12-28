@@ -67,6 +67,18 @@ const passwordLimiter = rateLimit({
   },
 });
 
+// Profile photo changes: each one is an upload to Cloudinary. Per account.
+const avatarLimiter = rateLimit({
+  windowMs: FIFTEEN_MINUTES,
+  limit: envInt("AVATAR_RATE_LIMIT", 15),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  message: {
+    message: "Too many photo changes. Please try again in a little while.",
+  },
+});
+
 // Forgot password: each request can send an email. Per IP; the service
 // also caps links per account (PASSWORD_RESET_MAX_PER_HOUR).
 const forgotPasswordLimiter = rateLimit({
@@ -127,6 +139,7 @@ module.exports = {
   registerLimiter,
   diagnosisLimiter,
   passwordLimiter,
+  avatarLimiter,
   forgotPasswordLimiter,
   resetPasswordLimiter,
 };

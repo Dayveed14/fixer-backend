@@ -11,16 +11,20 @@ const {
   getTechnicians,
   getUsers,
   changePassword,
+  setAvatar,
+  removeAvatar,
   getUserById,
   updateUser,
   deleteUser,
 } = require("../controllers/User.Controller");
+const { avatarUpload } = require("../middleware/upload");
 const { verifyToken, authorize } = require("../middleware/auth");
 const { forgotPassword, verifyResetToken, resetPassword } = require("../controllers/PasswordReset.Controller");
 const {
   loginLimiter,
   registerLimiter,
   passwordLimiter,
+  avatarLimiter,
   forgotPasswordLimiter,
   resetPasswordLimiter,
 } = require("../middleware/rateLimit");
@@ -40,6 +44,10 @@ router.get("/me", verifyToken, getMe);
 
 // Any logged-in role changes their own password.
 router.patch("/me/password", verifyToken, passwordLimiter, changePassword);
+
+// Any logged-in role adds, changes or removes their own photo.
+router.put("/me/avatar", verifyToken, avatarLimiter, avatarUpload.single("avatar"), setAvatar);
+router.delete("/me/avatar", verifyToken, avatarLimiter, removeAvatar);
 
 // Admin-only: provisions technician/staff accounts
 router.post("/create", verifyToken, authorize("admin"), createUser);

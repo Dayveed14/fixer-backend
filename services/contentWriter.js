@@ -21,6 +21,10 @@ const models = () => [
   process.env.CONTENT_AI_FALLBACK_MODEL || "gemini-3.5-flash-lite",
 ];
 
+// Longest we wait for each model, retries included. Without a limit, one
+// stuck reply holds up the whole weekly run until GitHub gives up on it.
+const MODEL_TIMEOUTS_MS = [75000, 45000]; // main, fallback
+
 const FIXER = `Fixer is a computer and phone repair service in Abuja, Nigeria.
 It has no shop, office or workshop that customers can visit, so never tell readers to come to one: Fixer helps remotely or collects the device.
 Customers can book a voice, video or remote-desktop session, book a home or office visit in Abuja, or have a device collected for repair, on fixerng.app.
@@ -40,17 +44,20 @@ async function generateJson(prompt, schema, { temperature = 0.8 } = {}) {
     throw err;
   }
   let lastError;
-  for (const model of models()) {
+  for (const [i, model] of models().entries()) {
+    const abortSignal = AbortSignal.timeout(MODEL_TIMEOUTS_MS[i]);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const response = await ai().models.generateContent({
           model,
           contents: prompt,
-          config: { responseMimeType: "application/json", responseJsonSchema: schema, temperature },
+          config: { responseMimeType: "application/json", responseJsonSchema: schema, temperature, abortSignal },
         });
         return JSON.parse(String(response.text || "").trim());
       } catch (err) {
         lastError = err;
+        console.warn(`Content AI: ${model} failed (${err.message}).`);
+        if (abortSignal.aborted) break; // out of time: on to the next model
         const busy = [429, 500, 503].includes(err.status || err.code) || /unavailable|overloaded|high demand/i.test(err.message || "");
         if (!busy) break; // a bad request won't get better by retrying this model
         await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
@@ -62,6 +69,11 @@ async function generateJson(prompt, schema, { temperature = 0.8 } = {}) {
 
 /** Network failures say which service couldn't be reached. */
 function friendlyError(err) {
+  if (err && ["AbortError", "TimeoutError"].includes(err.name)) {
+    const e = new Error("Google Gemini took too long to answer. Try again in a little while.");
+    e.code = "TIMEOUT";
+    return e;
+  }
   if (err && (err.message === "fetch failed" || /ENOTFOUND|ECONNRESET|ETIMEDOUT|network/i.test(err.message || ""))) {
     const e = new Error("Couldn't reach Google Gemini. Check the server's internet connection and try again.");
     e.code = "UNREACHABLE";

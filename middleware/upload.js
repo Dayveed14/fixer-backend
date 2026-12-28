@@ -45,6 +45,13 @@ const imageUpload = multer({
   limits: { fileSize: 10 * MB, files: 1 },
 });
 
+// Profile photos: any signed-in person can send these, so a smaller limit.
+const avatarUpload = multer({
+  storage,
+  fileFilter: filterFor(IMAGE_TYPES, "Please choose a JPG, PNG or WebP photo."),
+  limits: { fileSize: 5 * MB, files: 1 },
+});
+
 const videoUpload = multer({
   storage,
   fileFilter: filterFor(VIDEO_TYPES, "Only MP4, MOV or WebM videos are allowed."),
@@ -60,6 +67,7 @@ const anyMedia = multer({
 
 module.exports = anyMedia;
 module.exports.imageUpload = imageUpload;
+module.exports.avatarUpload = avatarUpload;
 module.exports.videoUpload = videoUpload;
 module.exports.IMAGE_TYPES = IMAGE_TYPES;
 module.exports.VIDEO_TYPES = VIDEO_TYPES;

@@ -4,6 +4,9 @@ const jwt = require("jsonwebtoken");
 const { COOKIE_NAME, cookieOptions } = require("../config/cookie");
 const { isEmail, isText, passwordProblem, textProblem } = require("../utils/validate");
 const { invalidateSession } = require("../services/sessionService");
+const { selectWithAvatar } = require("../models/User.model");
+const avatarService = require("../services/avatarService");
+const { deleteAssetByUrl } = require("../config/cloudinary");
 const sendMail = require("../services/mailService");
 const escapeHtml = require("../utils/escapeHtml");
 
@@ -212,8 +215,9 @@ exports.getTechnicians = async (req, res) => {
 
 exports.getUsers = async (req, res) => {
   try {
-    const [users] = await db.query(
-      "SELECT id, first_name, last_name, email, phone, role, created_at FROM users ORDER BY role DESC",
+    const [users] = await selectWithAvatar(
+      "id, first_name, last_name, email, phone, role, created_at",
+      "ORDER BY role DESC",
     );
 
     return res.json(users);
@@ -265,6 +269,7 @@ exports.loginUser = async (req, res) => {
       email: user.email,
       phone: user.phone,
       role: user.role,
+      avatar_url: user.avatar_url || null,
       ...(isAndroidApp(req) ? { token } : {}),
     });
   } catch (error) {
@@ -294,8 +299,9 @@ exports.logoutUser = async (req, res) => {
 =========================== */
 exports.getMe = async (req, res) => {
   try {
-    const [result] = await db.query(
-      "SELECT id, first_name, last_name, email, phone, role FROM users WHERE id = ?",
+    const [result] = await selectWithAvatar(
+      "id, first_name, last_name, email, phone, role",
+      "WHERE id = ?",
       [req.user.id],
     );
 
@@ -310,6 +316,36 @@ exports.getMe = async (req, res) => {
     return res.status(500).json({
       message: "Internal Server Error",
     });
+  }
+};
+
+/* ===========================
+   PROFILE PHOTO (any logged-in role, their own only)
+   PUT    /api/users/me/avatar   multipart, field "avatar"
+   DELETE /api/users/me/avatar
+   Both answer { avatar_url }.
+=========================== */
+const avatarError = (res, err) => {
+  if (err.expose) return res.status(err.status).json({ message: err.message });
+  console.error(err);
+  return res.status(500).json({ message: "Internal Server Error" });
+};
+
+exports.setAvatar = async (req, res) => {
+  if (!req.file) return res.status(400).json({ message: "Choose a photo to upload." });
+  try {
+    return res.json({ avatar_url: await avatarService.setPhoto(req.user.id, req.file.buffer) });
+  } catch (err) {
+    return avatarError(res, err);
+  }
+};
+
+exports.removeAvatar = async (req, res) => {
+  try {
+    await avatarService.removePhoto(req.user.id);
+    return res.json({ avatar_url: null });
+  } catch (err) {
+    return avatarError(res, err);
   }
 };
 
@@ -405,8 +441,9 @@ async function loadManageable(req, res) {
     res.status(400).json({ message: "Invalid user id." });
     return null;
   }
-  const [rows] = await db.query(
-    "SELECT id, first_name, last_name, email, phone, role, created_at FROM users WHERE id = ?",
+  const [rows] = await selectWithAvatar(
+    "id, first_name, last_name, email, phone, role, created_at",
+    "WHERE id = ?",
     [id],
   );
   const target = rows[0];
@@ -485,6 +522,7 @@ exports.deleteUser = async (req, res) => {
 
     await db.query("DELETE FROM users WHERE id = ?", [target.id]);
     invalidateSession(target.id);
+    if (target.avatar_url) await deleteAssetByUrl(target.avatar_url);
     return res.json({ message: "User deleted." });
   } catch (error) {
     console.error(error);

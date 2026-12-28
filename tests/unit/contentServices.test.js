@@ -119,6 +119,22 @@ describe("AI writer", () => {
     expect(req.contents).toMatch(/Never invent prices/);
   }, 15000);
 
+  it("a model that never answers is dropped for the fallback, and if both hang it says so", async () => {
+    const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+    const spy = jest.spyOn(AbortSignal, "timeout").mockImplementation(() => realTimeout(20));
+    const hang = ({ config }) => new Promise((_, reject) => {
+      config.abortSignal.addEventListener("abort", () => reject(config.abortSignal.reason));
+    });
+    mockGenerate.mockImplementationOnce(hang).mockResolvedValueOnce({ text: JSON.stringify(good) });
+    await expect(writer.writeArticle()).resolves.toMatchObject({ title: "Keep Your Laptop Cool in Abuja Heat" });
+    expect(mockGenerate.mock.calls.map(([req]) => req.model)).toEqual(["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+
+    mockGenerate.mockReset().mockImplementation(hang);
+    await expect(writer.writeArticle()).rejects.toMatchObject({ code: "TIMEOUT", message: expect.stringMatching(/took too long/) });
+    expect(mockGenerate).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+  });
+
   it("needs GEMINI_API_KEY", async () => {
     delete process.env.GEMINI_API_KEY;
     await expect(writer.writeArticle()).rejects.toMatchObject({ code: "NOT_CONFIGURED" });

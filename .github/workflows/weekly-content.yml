@@ -57,7 +57,10 @@ jobs:
           FORCE="${{ github.event.inputs.force == 'true' && '?force=1' || '' }}"
           code=$(curl -sS --max-time 600 -o result.json -w "%{http_code}" \
             -X POST "$API/api/automation/weekly$FORCE" \
-            -H "X-Automation-Key: $KEY" -H "Content-Type: application/json" -d '{}')
+            -H "X-Automation-Key: $KEY" -H "Content-Type: application/json" -d '{}') || {
+            echo "::error::The backend didn't answer in time. Check Admin → Articles for what it managed, then run this again without force."
+            exit 1
+          }
           echo "HTTP $code"; cat result.json; echo
           # 200 = all fine; 207 = one part failed (GitHub emails you on failure)
           [ "$code" = "200" ]
