@@ -25,8 +25,8 @@ const SUPPORT_TYPES = {
 // ---------------------------------------------------------------
 // Device pickup (dispatch) — Abuja zones
 //
-// The repair office is in Wuse, so the fee depends on how far the
-// rider has to travel to collect the device. Fees follow a simple,
+// Distances are measured from Wuse, so the fee depends on how far we
+// have to travel to collect the device. (There is no walk-in office.) Fees follow a simple,
 // explainable rate card in line with what Abuja bike dispatch services
 // typically charge for intra-city runs (roughly ₦1,500 inside the
 // city centre up to ₦4,000–₦5,000 for outer suburbs):
@@ -117,7 +117,6 @@ module.exports = {
   DISPATCH_PER_KM,
   DISPATCH_ROUND_TO,
   DISPATCH_MIN_FEE,
-  REPAIR_OFFICE: "Wuse, Abuja",
   feeForDistance,
   getDispatchZone,
   getSupportType,

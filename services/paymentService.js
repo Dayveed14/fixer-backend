@@ -181,6 +181,7 @@ async function createPaymentIntent({
   purpose,
   amountNaira,
   metadata,
+  executor = db,
 }) {
   if (!PURPOSES.includes(purpose)) {
     throw new PaymentError(400, "Invalid payment purpose.", "INVALID_PURPOSE");
@@ -189,7 +190,7 @@ async function createPaymentIntent({
   const reference = generateReference(purpose);
   const amountKobo = Math.round(amountNaira * 100);
 
-  await db.query(
+  await executor.query(
     `INSERT INTO payment_transactions
       (reference, user_id, email, purpose, amount_kobo, currency, status, metadata)
      VALUES (?, ?, ?, ?, ?, 'NGN', 'pending', ?)`,
@@ -203,7 +204,7 @@ async function createPaymentIntent({
     ],
   );
 
-  await recordEvent(db, {
+  await recordEvent(executor, {
     reference,
     event: "created",
     toStatus: "pending",

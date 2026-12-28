@@ -11,9 +11,9 @@ const request = require("supertest");
 const app = require("../../app");
 const { verifyTransaction } = require("../../services/paystackService");
 const { db, resetData, createUser, auth, count } = require("./helpers");
-const { tomorrow } = require("../helpers/dates");
+const { nextWorkday } = require("../helpers/dates");
 
-const DATE = tomorrow();
+const DATE = nextWorkday();
 
 const paystackSays = (amountKobo, status = "success") =>
   verifyTransaction.mockResolvedValue({ status, currency: "NGN", amount: amountKobo, id: 4242, channel: "card" });

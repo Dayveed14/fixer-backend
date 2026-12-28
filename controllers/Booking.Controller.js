@@ -9,8 +9,8 @@ const {
 } = require("../services/paymentService");
 const { sendPaymentError } = require("./Payment.Controller");
 const pricing = require("../services/pricingService");
+const { openSlots, findClash } = require("../services/slotService");
 const {
-  availableSlots,
   allSlots,
   normalizeTime,
   parseDate,
@@ -38,17 +38,22 @@ exports.getSupportTypes = async (req, res) => {
   }
 };
 
-exports.getBookingSlots = (req, res) => {
+exports.getBookingSlots = async (req, res) => {
   const { date } = req.query;
   if (!parseDate(date)) {
     return res.status(400).json({ message: "date must be YYYY-MM-DD." });
   }
-  return res.json({
-    date,
-    lead_minutes: LEAD_MINUTES.booking,
-    all: allSlots("booking"),
-    available: availableSlots(date, "booking"),
-  });
+  try {
+    return res.json({
+      date,
+      lead_minutes: LEAD_MINUTES.booking,
+      all: allSlots("booking", date),
+      available: await openSlots(date, "booking", req.user?.id),
+    });
+  } catch (err) {
+    console.error("Booking slots error:", err);
+    return res.status(500).json({ message: "Internal Server Error" });
+  }
 };
 
 /* ===========================
@@ -217,6 +222,25 @@ exports.createBooking = async (req, res) => {
         reference_id: bookingId,
         reference_type: "booking",
       });
+
+      // Only possible if they paid after their 30-minute hold ran out.
+      const clash = await findClash({
+        type: "booking",
+        id: bookingId,
+        kind: "booking",
+        date: booking_date,
+        time: bookingTime,
+      });
+      if (clash) {
+        await createNotification({
+          role: "admin",
+          type: "booking",
+          title: "Time clash: action needed",
+          message: `${booking_reference} on ${booking_date} at ${bookingTime.slice(0, 5)} overlaps ${clash.reference}. Both have paid. Contact one customer to move them.`,
+          reference_id: bookingId,
+          reference_type: "booking",
+        });
+      }
 
       await createNotification({
         user_id,

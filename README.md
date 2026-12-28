@@ -27,6 +27,11 @@ npm run dev                   # http://localhost:4000, restarts on changes
 | `npm run db:setup` | Create the database from `db/schema.sql` + every migration (`-- --reset` to rebuild) |
 | `npm run db:backup` / `db:restore` / `db:verify-restore` | Backups — see `docs/OPERATIONS.md` |
 
+### Bookings calendar
+
+Calls and pickups share one calendar with one appointment at a time
+(`services/slotService.js`). Hours are in `utils/schedule.js`.
+
 ### Integration tests
 
 They build a throwaway database (`fixer_integration`) and run the real app

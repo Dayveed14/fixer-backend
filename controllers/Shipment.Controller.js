@@ -6,10 +6,9 @@ const {
 } = require("../services/paymentService");
 const { sendPaymentError } = require("./Payment.Controller");
 const pricing = require("../services/pricingService");
-const { REPAIR_OFFICE } = require("../config/pricing");
 const lifecycle = require("../services/shipmentLifecycle");
+const { openSlots, findClash } = require("../services/slotService");
 const {
-  availableSlots,
   allSlots,
   normalizeTime,
   parseDate,
@@ -73,7 +72,6 @@ exports.getZones = async (req, res) => {
       pricing.getSettings(),
     ]);
     res.json({
-      office: REPAIR_OFFICE,
       currency: "NGN",
       rate_card: {
         base_fee: settings.base_fee,
@@ -96,17 +94,21 @@ exports.getZones = async (req, res) => {
 /* ===========================
    PICKUP SLOTS (public) — GET /api/shipments/slots?date=YYYY-MM-DD
 =========================== */
-exports.getPickupSlots = (req, res) => {
+exports.getPickupSlots = async (req, res) => {
   const { date } = req.query;
   if (!parseDate(date)) {
     return res.status(400).json({ message: "date must be YYYY-MM-DD." });
   }
-  return res.json({
-    date,
-    lead_minutes: LEAD_MINUTES.pickup,
-    all: allSlots("pickup"),
-    available: availableSlots(date, "pickup"),
-  });
+  try {
+    return res.json({
+      date,
+      lead_minutes: LEAD_MINUTES.pickup,
+      all: allSlots("pickup", date),
+      available: await openSlots(date, "pickup", req.user?.id),
+    });
+  } catch (err) {
+    return handleError(res, err, "Pickup slots error:");
+  }
 };
 
 /* ===========================
@@ -260,6 +262,29 @@ exports.createShipment = async (req, res) => {
       adminTitle: `New pickup: ${reference}`,
       adminMessage: `${name} paid ${naira(feeNaira)} for a ${dispatchZone.name} pickup on ${pickup_date} at ${pickupTime.slice(0, 5)}.`,
     });
+
+    // Only possible if they paid after their 30-minute hold ran out.
+    try {
+      const clash = await findClash({
+        type: "shipment",
+        id: shipmentId,
+        kind: "pickup",
+        date: pickup_date,
+        time: pickupTime,
+      });
+      if (clash) {
+        await createNotification({
+          role: "admin",
+          type: "shipment",
+          title: "Time clash: action needed",
+          message: `${reference} on ${pickup_date} at ${pickupTime.slice(0, 5)} overlaps ${clash.reference}. Both have paid. Contact one customer to move them.`,
+          reference_id: shipmentId,
+          reference_type: "shipment",
+        });
+      }
+    } catch (clashError) {
+      console.error("Pickup clash check failed:", clashError.message);
+    }
 
     const safe = {
       name: escapeHtml(name),

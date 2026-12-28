@@ -12,4 +12,11 @@ const tomorrow = () => addDays(today(), 1);
 const yesterday = () => addDays(today(), -1);
 const daysFromNow = (n) => addDays(today(), n);
 
-module.exports = { addDays, today, tomorrow, yesterday, daysFromNow };
+/** The next day (from tomorrow) with full 9–5 hours, i.e. not a Sunday. */
+function nextWorkday() {
+  const date = addDays(today(), 1);
+  const isSunday = new Date(`${date}T00:00:00Z`).getUTCDay() === 0;
+  return isSunday ? addDays(date, 1) : date;
+}
+
+module.exports = { nextWorkday, addDays, today, tomorrow, yesterday, daysFromNow };

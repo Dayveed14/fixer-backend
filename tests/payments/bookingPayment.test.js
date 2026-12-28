@@ -3,12 +3,12 @@
 const request = require("supertest");
 const { app, db, authHeader } = require("../helpers/testApp");
 const { routeQueries, callsMatching } = require("../helpers/sqlRouter");
-const { tomorrow } = require("../helpers/dates");
+const { nextWorkday } = require("../helpers/dates");
 const { verifyTransaction, PaystackUnavailableError } = require("../../services/paystackService");
 const createNotification = require("../../services/notificationService");
 
 const conn = db.mockConnection;
-const DATE = tomorrow();
+const DATE = nextWorkday();
 
 const paymentRow = (overrides = {}) => ({
   reference: "FXB_1",

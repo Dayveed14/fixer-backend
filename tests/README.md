@@ -57,7 +57,7 @@ Tests are grouped by the priorities they protect:
 | `tests/workflows/` + `tests/routes/` | 3 — core workflows | Register → login → pay → book → assign → resolve → rate, plus per-endpoint tests for bookings, tickets, shipments, ratings, devices, etc. |
 | `tests/fixbot/` | 4 — FixBot | Knowledge-base match; no match → AI; AI failure, timeout and malformed output degrade to a `no_match` answer; per-caller and global AI budgets; identity only from verified sessions; input size/shape limits. |
 | `tests/deployment/` + `tests/unit/env.test.js` | 5 — deployment | Health/readiness checks, JSON 404/400/413 handling, CORS, app import has no side effects, environment validation, Paystack client timeouts. |
-| `tests/unit/` | — | Pure logic: Abuja zone pricing, 8 AM–10 PM slot rules in Abuja time, AI output normalisation, Paystack client. |
+| `tests/unit/` | — | Pure logic: Abuja zone pricing, working-hours slot rules in Abuja time, AI output normalisation, Paystack client. |
 
 The frontend production build is checked in the frontend repo
 (`npm run build`), alongside its own Vitest suite.

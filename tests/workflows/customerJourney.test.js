@@ -5,7 +5,7 @@ const request = require("supertest");
 const bcrypt = require("bcrypt");
 const { app, db, authHeader } = require("../helpers/testApp");
 const { routeQueries } = require("../helpers/sqlRouter");
-const { tomorrow } = require("../helpers/dates");
+const { nextWorkday } = require("../helpers/dates");
 const { verifyTransaction } = require("../../services/paystackService");
 
 const CUSTOMER = { id: 3, email: "ada@example.com", role: "user" };
@@ -38,11 +38,11 @@ it("register -> login -> pay -> book -> assign -> resolve -> rate", async () => 
   const init = await request(app)
     .post("/api/payments/initialize")
     .set("Authorization", authHeader(CUSTOMER))
-    .send({ purpose: "booking", support_type: "remote", booking_date: tomorrow(), booking_time: "10:00" });
+    .send({ purpose: "booking", support_type: "remote", booking_date: nextWorkday(), booking_time: "10:00" });
   expect(init.status).toBe(201);
   expect(init.body.amount).toBe(10000);
   const { reference } = init.body;
-  const [, insertParams] = db.query.mock.calls.find(([sql]) => /INSERT INTO payment_transactions/.test(sql));
+  const [, insertParams] = db.mockConnection.query.mock.calls.find(([sql]) => /INSERT INTO payment_transactions/.test(sql));
 
   // 4. Customer pays on Paystack, then submits the booking
   db.__reset();
@@ -68,7 +68,7 @@ it("register -> login -> pay -> book -> assign -> resolve -> rate", async () => 
   const booking = await request(app)
     .post("/api/bookings")
     .set("Authorization", authHeader(CUSTOMER))
-    .send({ support_type: "remote", booking_date: tomorrow(), booking_time: "10:00", payment_reference: reference });
+    .send({ support_type: "remote", booking_date: nextWorkday(), booking_time: "10:00", payment_reference: reference });
   expect(booking.status).toBe(201);
   expect(booking.body.booking_reference).toBe("#BK1020");
 

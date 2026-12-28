@@ -47,7 +47,7 @@ const STATUS_LABELS = {
 const CUSTOMER_MESSAGES = {
   pickup_scheduled: (s) => `Your pickup ${s.reference} is booked. We'll let you know when a courier is on the way.`,
   courier_assigned: (s) => `A courier has been assigned to collect your ${s.device} (${s.reference}).`,
-  device_collected: (s) => `We've collected your ${s.device} and it's on its way to our Wuse workshop.`,
+  device_collected: (s) => `We've collected your ${s.device} and we'll start checking it soon.`,
   diagnosis: (s) => `Our technicians are diagnosing your ${s.device}.`,
   waiting_approval: (s) =>
     `Your repair quote for ${s.reference} is ready: ₦${Number(s.quote_total).toLocaleString()}. Approve or decline it in Shipments.`,

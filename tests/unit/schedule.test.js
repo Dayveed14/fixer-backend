@@ -9,19 +9,23 @@ const {
 // Abuja is UTC+1 all year (no DST), so 20:00Z is 21:00 in Abuja.
 const at = (iso) => new Date(iso);
 
-describe("working hours (8:00 AM – 10:00 PM)", () => {
-  it("offers 30-minute call slots from 08:00 to 21:30", () => {
-    const slots = allSlots("booking");
-    expect(slots[0]).toBe("08:00");
-    expect(slots[slots.length - 1]).toBe("21:30");
-    expect(slots).not.toContain("22:00");
-    expect(slots).not.toContain("07:30");
-  });
+describe("working hours (Mon–Sat 9–5, Sun 12–5)", () => {
+  // 2 Nov 2026 is a Monday.
+  it.each(["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07"])(
+    "%s (Mon–Sat): calls 09:00–16:30, pickups 09:00–16:00",
+    (date) => {
+      const calls = allSlots("booking", date);
+      expect([calls[0], calls.at(-1)]).toEqual(["09:00", "16:30"]);
+      const pickups = allSlots("pickup", date);
+      expect([pickups[0], pickups.at(-1)]).toEqual(["09:00", "16:00"]);
+    },
+  );
 
-  it("offers pickup slots that finish by 22:00 (last start 21:00)", () => {
-    const slots = allSlots("pickup");
-    expect(slots[0]).toBe("08:00");
-    expect(slots[slots.length - 1]).toBe("21:00");
+  it("Sunday opens at noon", () => {
+    const calls = allSlots("booking", "2026-11-08");
+    expect([calls[0], calls.at(-1)]).toEqual(["12:00", "16:30"]);
+    const pickups = allSlots("pickup", "2026-11-08");
+    expect([pickups[0], pickups.at(-1)]).toEqual(["12:00", "16:00"]);
   });
 });
 
@@ -36,11 +40,11 @@ describe("Abuja time, not server time", () => {
 });
 
 describe("availableSlots — accounts for the current time", () => {
-  it("at 9:00 PM nothing is left today; tomorrow is fully open", () => {
+  it("after closing nothing is left today; tomorrow is fully open", () => {
     const now = at("2026-11-02T20:00:00Z"); // 21:00 Abuja
     expect(availableSlots("2026-11-02", "booking", now)).toEqual([]);
     expect(availableSlots("2026-11-02", "pickup", now)).toEqual([]);
-    expect(availableSlots("2026-11-03", "booking", now)).toEqual(allSlots("booking"));
+    expect(availableSlots("2026-11-03", "booking", now)).toEqual(allSlots("booking", "2026-11-03"));
   });
 
   it("at 2:10 PM a call can be booked from 3:30 PM (60-min notice)", () => {
@@ -52,12 +56,14 @@ describe("availableSlots — accounts for the current time", () => {
 
   it("pickups need 2 hours' notice", () => {
     const now = at("2026-11-02T13:10:00Z"); // 14:10 Abuja
-    expect(availableSlots("2026-11-02", "pickup", now)[0]).toBe("16:30");
+    expect(availableSlots("2026-11-02", "pickup", now)).toEqual([]);
+    const earlier = at("2026-11-02T12:10:00Z"); // 13:10 Abuja
+    expect(availableSlots("2026-11-02", "pickup", earlier)[0]).toBe("15:30");
   });
 
   it("before opening, the whole day is available", () => {
     const now = at("2026-11-02T04:00:00Z"); // 05:00 Abuja
-    expect(availableSlots("2026-11-02", "booking", now)).toEqual(allSlots("booking"));
+    expect(availableSlots("2026-11-02", "booking", now)).toEqual(allSlots("booking", "2026-11-02"));
   });
 
   it("returns nothing for past dates or more than 30 days ahead", () => {
@@ -80,11 +86,12 @@ describe("validateSlot", () => {
   });
 
   it.each([
-    ["2026-11-03", "07:30", /8:00 AM and 10:00 PM/],
-    ["2026-11-03", "22:00", /8:00 AM and 10:00 PM/],
+    ["2026-11-03", "08:30", /9:00 AM and 5:00 PM/],
+    ["2026-11-03", "17:00", /9:00 AM and 5:00 PM/],
+    ["2026-11-08", "11:30", /12:00 PM and 5:00 PM/],
     ["2026-11-03", "10:15", /hour or half hour/],
     ["2026-11-02", "14:30", /no longer available/],
-    ["2026-11-01", "10:00", /already passed/],
+    ["2026-11-01", "13:00", /already passed/],
     ["2026-12-25", "10:00", /30 days/],
     ["2026-02-30", "10:00", /valid date/],
     ["03/11/2026", "10:00", /valid date/],

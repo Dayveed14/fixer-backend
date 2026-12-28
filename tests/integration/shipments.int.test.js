@@ -9,7 +9,7 @@ const request = require("supertest");
 const app = require("../../app");
 const { verifyTransaction } = require("../../services/paystackService");
 const { db, resetData, createUser, auth, count } = require("./helpers");
-const { tomorrow } = require("../helpers/dates");
+const { nextWorkday } = require("../helpers/dates");
 
 let ada;
 let admin;
@@ -28,7 +28,7 @@ async function insertShipment(fields = {}) {
     address: "1 Test St",
     city: "Garki, Abuja",
     pickup_zone: "garki",
-    pickup_date: tomorrow(),
+    pickup_date: nextWorkday(),
     pickup_time: "10:00:00",
     fee_amount: 2000,
     payment_status: "paid",

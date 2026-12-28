@@ -12,6 +12,7 @@ const {
   getSettings,
 } = require("../services/pricingService");
 const { ownsShipment } = require("../services/shipmentLifecycle");
+const { reserveSlot } = require("../services/slotService");
 const { validateSlot } = require("../utils/schedule");
 const db = require("../config/db");
 
@@ -49,17 +50,23 @@ exports.initializePayment = async (req, res) => {
         return res.status(400).json({ message: slot.message });
       }
 
-      const intent = await createPaymentIntent({
-        userId: req.user.id,
-        email: req.user.email,
-        purpose: "booking",
-        amountNaira: type.amount,
-        metadata: {
-          support_type: type.id,
-          booking_date: slot.date,
-          booking_time: slot.time,
-        },
-      });
+      // Holds the time while the customer pays (services/slotService.js).
+      const intent = await reserveSlot(
+        { kind: "booking", date: slot.date, time: slot.time, userId: req.user.id },
+        (executor) =>
+          createPaymentIntent({
+            userId: req.user.id,
+            email: req.user.email,
+            purpose: "booking",
+            amountNaira: type.amount,
+            metadata: {
+              support_type: type.id,
+              booking_date: slot.date,
+              booking_time: slot.time,
+            },
+            executor,
+          }),
+      );
 
       return res.status(201).json(intent);
     }
@@ -79,17 +86,23 @@ exports.initializePayment = async (req, res) => {
         return res.status(400).json({ message: slot.message });
       }
 
-      const intent = await createPaymentIntent({
-        userId: req.user.id,
-        email: req.user.email,
-        purpose: "shipment",
-        amountNaira: dispatchZone.fee,
-        metadata: {
-          zone: dispatchZone.id,
-          pickup_date: slot.date,
-          pickup_time: slot.time,
-        },
-      });
+      // Holds the time while the customer pays (services/slotService.js).
+      const intent = await reserveSlot(
+        { kind: "pickup", date: slot.date, time: slot.time, userId: req.user.id },
+        (executor) =>
+          createPaymentIntent({
+            userId: req.user.id,
+            email: req.user.email,
+            purpose: "shipment",
+            amountNaira: dispatchZone.fee,
+            metadata: {
+              zone: dispatchZone.id,
+              pickup_date: slot.date,
+              pickup_time: slot.time,
+            },
+            executor,
+          }),
+      );
 
       return res.status(201).json(intent);
     }

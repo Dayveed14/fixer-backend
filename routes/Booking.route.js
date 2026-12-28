@@ -14,11 +14,12 @@ const {
 } = require("../controllers/Booking.Controller");
 const { getVideoToken, getCallLink } = require("../controllers/Video.Controller");
 const { paymentFlowLimiter } = require("../middleware/rateLimit");
-const { verifyToken, authorize } = require("../middleware/auth");
+const { verifyToken, authorize, optionalAuth } = require("../middleware/auth");
 
 // Public: prices and time slots for the BookCall picker.
 router.get("/support-types", getSupportTypes);
-router.get("/slots", getBookingSlots);
+// (A logged-in customer isn't blocked by their own unfinished checkout.)
+router.get("/slots", optionalAuth, getBookingSlots);
 
 router.post("/", verifyToken, paymentFlowLimiter, createBooking);
 

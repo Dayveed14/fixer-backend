@@ -4,11 +4,11 @@ const router = express.Router();
 
 const shipment = require("../controllers/Shipment.Controller");
 const { paymentFlowLimiter } = require("../middleware/rateLimit");
-const { verifyToken, authorize } = require("../middleware/auth");
+const { verifyToken, authorize, optionalAuth } = require("../middleware/auth");
 
 // Public: the pickup wizard's area/price list and time-slot picker.
 router.get("/zones", shipment.getZones);
-router.get("/slots", shipment.getPickupSlots);
+router.get("/slots", optionalAuth, shipment.getPickupSlots);
 
 router.post("/", verifyToken, paymentFlowLimiter, shipment.createShipment);
 

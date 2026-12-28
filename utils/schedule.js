@@ -1,7 +1,12 @@
 /* ===========================
    SCHEDULE RULES
    Bookings (expert calls) and device pickups must fall inside working
-   hours (8:00 AM – 10:00 PM, Abuja time) and can't be in the past.
+   hours (Mon–Sat 9:00 AM – 5:00 PM, Sun 12:00 PM – 5:00 PM, Abuja time)
+   and can't be in the past. To change the hours, edit BUSINESS_HOURS
+   here AND in the frontend copy.
+
+   These are the clock rules only. Whether a time is already taken is
+   checked in services/slotService.js.
 
    Everything is evaluated in Africa/Lagos time on purpose: the server
    (Render) runs in UTC and a customer's browser could be set to any
@@ -12,8 +17,19 @@
 =========================== */
 
 const BUSINESS_TIMEZONE = "Africa/Lagos";
-const OPEN_MINUTES = 8 * 60; // 08:00
-const CLOSE_MINUTES = 22 * 60; // 22:00 — nothing may *end* after this
+
+// Opening hours by weekday, in minutes since midnight (0 = Sunday).
+// Nothing may *end* after `close`.
+const WEEKDAY_HOURS = { open: 9 * 60, close: 17 * 60 };
+const BUSINESS_HOURS = {
+  0: { open: 12 * 60, close: 17 * 60 },
+  1: WEEKDAY_HOURS,
+  2: WEEKDAY_HOURS,
+  3: WEEKDAY_HOURS,
+  4: WEEKDAY_HOURS,
+  5: WEEKDAY_HOURS,
+  6: WEEKDAY_HOURS,
+};
 const SLOT_INTERVAL_MINUTES = 30;
 const MAX_DAYS_AHEAD = 30;
 
@@ -26,8 +42,8 @@ const LEAD_MINUTES = {
 };
 
 // How long each kind of appointment occupies — the last bookable start
-// time is CLOSE - duration, so a 30-minute call can start at 21:30 at
-// the latest and still finish by 22:00.
+// time is close - duration, so a 30-minute call can start at 16:30 at
+// the latest and still finish by 17:00.
 const DURATION_MINUTES = {
   booking: 30,
   pickup: 60,
@@ -94,13 +110,26 @@ function daysBetween(fromDate, toDate) {
   );
 }
 
-/** Every start time offered for a kind of appointment, as "HH:MM". */
-function allSlots(kind = "booking") {
+/** Opening hours on a date ("YYYY-MM-DD"). */
+function hoursFor(date) {
+  const { y, m, d } = parseDate(date);
+  return BUSINESS_HOURS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+}
+
+/** 1020 -> "5:00 PM" */
+function formatMinutes(total) {
+  const h = Math.floor(total / 60);
+  return `${h % 12 || 12}:${pad(total % 60)} ${h >= 12 ? "PM" : "AM"}`;
+}
+
+/** Every start time offered on `date` for a kind of appointment, as "HH:MM". */
+function allSlots(kind, date) {
+  const { open, close } = hoursFor(date);
   const duration = DURATION_MINUTES[kind] ?? DURATION_MINUTES.booking;
   const slots = [];
   for (
-    let m = OPEN_MINUTES;
-    m + duration <= CLOSE_MINUTES;
+    let m = open;
+    m + duration <= close;
     m += SLOT_INTERVAL_MINUTES
   ) {
     slots.push(minutesToTime(m));
@@ -117,7 +146,7 @@ function availableSlots(date, kind = "booking", now = new Date()) {
 
   if (diff < 0 || diff > MAX_DAYS_AHEAD) return [];
 
-  return allSlots(kind).filter((slot) => {
+  return allSlots(kind, date).filter((slot) => {
     if (diff > 0) return true;
     return parseTime(slot) >= today.minutes + lead;
   });
@@ -139,11 +168,11 @@ function validateSlot(date, time, kind = "booking", now = new Date()) {
   }
 
   const slot = minutesToTime(minutes);
-  if (!allSlots(kind).includes(slot)) {
+  if (!allSlots(kind, date).includes(slot)) {
+    const { open, close } = hoursFor(date);
     return {
       ok: false,
-      message:
-        "Please choose a time between 8:00 AM and 10:00 PM, on the hour or half hour.",
+      message: `Please choose a time between ${formatMinutes(open)} and ${formatMinutes(close)} on that day, on the hour or half hour.`,
     };
   }
 
@@ -184,6 +213,7 @@ module.exports = {
   LEAD_MINUTES,
   DURATION_MINUTES,
   MAX_DAYS_AHEAD,
+  BUSINESS_HOURS,
   allSlots,
   availableSlots,
   validateSlot,

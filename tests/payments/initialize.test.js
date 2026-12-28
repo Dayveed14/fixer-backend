@@ -1,7 +1,7 @@
 const request = require("supertest");
 const { app, db, authHeader } = require("../helpers/testApp");
 const { callsMatching } = require("../helpers/sqlRouter");
-const { tomorrow, yesterday, daysFromNow } = require("../helpers/dates");
+const { nextWorkday, yesterday, daysFromNow } = require("../helpers/dates");
 
 beforeEach(() => db.__reset());
 
@@ -37,7 +37,7 @@ describe("POST /api/payments/initialize", () => {
         .send({
           purpose: "booking",
           support_type: "video",
-          booking_date: tomorrow(),
+          booking_date: nextWorkday(),
           booking_time: "10:00",
           amount: 1, // ignored — client never sets the price
         });
@@ -51,7 +51,7 @@ describe("POST /api/payments/initialize", () => {
       });
       expect(res.body.reference).toMatch(/^FXB_/);
 
-      const [insert] = callsMatching(db.query, /INSERT INTO payment_transactions/);
+      const [insert] = callsMatching(db.mockConnection.query, /INSERT INTO payment_transactions/);
       const [reference, userId, email, purpose, amountKobo, metadata] = insert[1];
       expect(reference).toBe(res.body.reference);
       expect(userId).toBe(3);
@@ -60,26 +60,26 @@ describe("POST /api/payments/initialize", () => {
       expect(amountKobo).toBe(700000);
       expect(JSON.parse(metadata)).toEqual({
         support_type: "video",
-        booking_date: tomorrow(),
+        booking_date: nextWorkday(),
         booking_time: "10:00:00",
       });
 
       // Audited.
-      expect(callsMatching(db.query, /INSERT INTO payment_events/)).toHaveLength(1);
+      expect(callsMatching(db.mockConnection.query, /INSERT INTO payment_events/)).toHaveLength(1);
     });
 
     it("400s an invalid support type", async () => {
       const res = await request(app)
         .post("/api/payments/initialize")
         .set("Authorization", customer())
-        .send({ purpose: "booking", support_type: "premium", booking_date: tomorrow(), booking_time: "10:00" });
+        .send({ purpose: "booking", support_type: "premium", booking_date: nextWorkday(), booking_time: "10:00" });
       expect(res.status).toBe(400);
     });
 
     it.each([
       ["a past date", () => yesterday(), "10:00"],
-      ["before 8 AM", () => tomorrow(), "07:00"],
-      ["10 PM or later", () => tomorrow(), "22:00"],
+      ["before 9 AM", () => nextWorkday(), "08:30"],
+      ["5 PM or later", () => nextWorkday(), "17:00"],
       ["over 30 days ahead", () => daysFromNow(45), "10:00"],
     ])("400s %s and creates no payment", async (_label, date, time) => {
       const res = await request(app)
@@ -87,7 +87,7 @@ describe("POST /api/payments/initialize", () => {
         .set("Authorization", customer())
         .send({ purpose: "booking", support_type: "voice", booking_date: date(), booking_time: time });
       expect(res.status).toBe(400);
-      expect(callsMatching(db.query, /INSERT INTO payment_transactions/)).toHaveLength(0);
+      expect(callsMatching(db.mockConnection.query, /INSERT INTO payment_transactions/)).toHaveLength(0);
     });
   });
 
@@ -100,7 +100,7 @@ describe("POST /api/payments/initialize", () => {
       const res = await request(app)
         .post("/api/payments/initialize")
         .set("Authorization", customer())
-        .send({ purpose: "shipment", zone, pickup_date: tomorrow(), pickup_time: "11:00" });
+        .send({ purpose: "shipment", zone, pickup_date: nextWorkday(), pickup_time: "11:00" });
 
       expect(res.status).toBe(201);
       expect(res.body.amount).toBe(fee);
@@ -111,25 +111,25 @@ describe("POST /api/payments/initialize", () => {
       const res = await request(app)
         .post("/api/payments/initialize")
         .set("Authorization", customer())
-        .send({ purpose: "shipment", zone: "ikeja", pickup_date: tomorrow(), pickup_time: "11:00" });
+        .send({ purpose: "shipment", zone: "ikeja", pickup_date: nextWorkday(), pickup_time: "11:00" });
       expect(res.status).toBe(400);
     });
 
-    it("400s a pickup at 21:30 (pickups must finish by 10 PM)", async () => {
+    it("400s a pickup at 16:30 (pickups must finish by 5 PM)", async () => {
       const res = await request(app)
         .post("/api/payments/initialize")
         .set("Authorization", customer())
-        .send({ purpose: "shipment", zone: "garki", pickup_date: tomorrow(), pickup_time: "21:30" });
+        .send({ purpose: "shipment", zone: "garki", pickup_date: nextWorkday(), pickup_time: "16:30" });
       expect(res.status).toBe(400);
     });
   });
 
   it("500s cleanly if the payment row can't be saved", async () => {
-    db.query.mockRejectedValueOnce(new Error("db down"));
+    db.mockConnection.query.mockRejectedValueOnce(new Error("db down"));
     const res = await request(app)
       .post("/api/payments/initialize")
       .set("Authorization", customer())
-      .send({ purpose: "booking", support_type: "voice", booking_date: tomorrow(), booking_time: "10:00" });
+      .send({ purpose: "booking", support_type: "voice", booking_date: nextWorkday(), booking_time: "10:00" });
     expect(res.status).toBe(500);
     expect(res.body.message).toBe("Internal Server Error");
   });
@@ -139,7 +139,7 @@ describe("public pricing/slot endpoints", () => {
   it("GET /api/shipments/zones lists Abuja zones with fees", async () => {
     const res = await request(app).get("/api/shipments/zones");
     expect(res.status).toBe(200);
-    expect(res.body.office).toMatch(/Wuse/);
+    expect(res.body.office).toBeUndefined(); // no walk-in office
     expect(res.body.zones.find((z) => z.id === "kubwa").fee).toBe(4500);
   });
 
@@ -149,11 +149,11 @@ describe("public pricing/slot endpoints", () => {
     expect(res.body.map((t) => t.id)).toEqual(["voice", "video", "remote"]);
   });
 
-  it("GET /api/bookings/slots returns all slots for tomorrow", async () => {
-    const res = await request(app).get(`/api/bookings/slots?date=${tomorrow()}`);
+  it("GET /api/bookings/slots returns every slot on a free day", async () => {
+    const res = await request(app).get(`/api/bookings/slots?date=${nextWorkday()}`);
     expect(res.status).toBe(200);
     expect(res.body.available).toEqual(res.body.all);
-    expect(res.body.all[0]).toBe("08:00");
+    expect(res.body.all[0]).toBe("09:00");
   });
 
   it("GET /api/shipments/slots 400s a bad date", async () => {
