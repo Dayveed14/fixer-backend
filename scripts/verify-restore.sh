@@ -36,7 +36,7 @@ fingerprint() {
   for t in $(run -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$db' AND table_type='BASE TABLE' ORDER BY table_name"); do
     local n c
     n=$(run -e "SELECT COUNT(*) FROM \`$db\`.\`$t\`")
-    c=$(run -e "CHECKSUM TABLE \`$db\`.\`$t\`" | awk '{print $2}')
+    c=$(run -e "CHECKSUM TABLE \`$db\`.\`$t\`" 2>/dev/null | awk '{print $2}') || c=unsupported # e.g. TiDB: counts only
     echo "$t rows=$n checksum=$c"
   done
 }

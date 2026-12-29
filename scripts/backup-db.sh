@@ -6,8 +6,13 @@
 #   npm run db:backup                      # uses DB_* from .env / env
 #   BACKUP_DIR=/mnt/backups npm run db:backup
 #
-# --single-transaction gives a consistent snapshot of InnoDB tables
-# without locking the live site. Keep copies off the server (e.g. the
+# The live site is never locked. It tries, in order:
+#   1. one snapshot of every table (--single-transaction): MySQL, MariaDB
+#   2. TiDB's own snapshot. TiDB fails step 1 with "SAVEPOINT sp does not
+#      exist" (https://github.com/pingcap/tidb/issues/74398)
+#   3. one table after another. A booking saved during those few seconds
+#      could be in one table and not another.
+# Keep copies off the server (e.g. the
 # GitHub Actions artifact, S3, Google Drive) — see docs/OPERATIONS.md.
 # =====================================================================
 set -euo pipefail
@@ -35,19 +40,44 @@ fi
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 FILE="$BACKUP_DIR/${DB_NAME}-${STAMP}.sql.gz"
 
-MYSQL_PWD="${DB_PASSWORD:-}" "$DUMP" \
-  -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "${SSL_ARGS[@]}" \
-  --single-transaction --quick --routines --triggers --events \
-  --set-gtid-purged=OFF --no-tablespaces "$DB_NAME" 2>/dev/null \
-  | gzip -9 > "$FILE" \
-  || MYSQL_PWD="${DB_PASSWORD:-}" "$DUMP" \
-       -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "${SSL_ARGS[@]}" \
-       --single-transaction --quick --routines --triggers \
-       --no-tablespaces "$DB_NAME" | gzip -9 > "$FILE"
+HELP=$("$DUMP" --help 2>/dev/null || true)
+supports() { grep -q -- "$1" <<<"$HELP"; }
 
-# A dump that stops early has no completion marker — treat it as failed.
-if ! gzip -dc "$FILE" | tail -n 3 | grep -q "Dump completed"; then
-  echo "Backup looks incomplete: $FILE" >&2
+COMMON=(--quick --routines --triggers)
+if supports --set-gtid-purged; then COMMON+=(--set-gtid-purged=OFF); fi
+if supports --column-statistics; then COMMON+=(--column-statistics=0); fi
+if supports --no-tablespaces; then COMMON+=(--no-tablespaces); fi
+
+ERRORS=$(mktemp)
+trap 'rm -f "$ERRORS"' EXIT
+
+# attempt <name> <options…>: true if it wrote a complete backup.
+attempt() {
+  local name=$1; shift
+  echo "== $name" >> "$ERRORS"
+  if MYSQL_PWD="${DB_PASSWORD:-}" "$DUMP" \
+       -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "${SSL_ARGS[@]}" \
+       "${COMMON[@]}" "$@" "$DB_NAME" 2>> "$ERRORS" | gzip -9 > "$FILE" \
+     && gzip -dc "$FILE" | tail -n 3 | grep "Dump completed" > /dev/null \
+     && gzip -dc "$FILE" | grep "^CREATE TABLE" > /dev/null; then
+    echo "Backed up using: $name" >&2
+    return 0
+  fi
+  rm -f "$FILE" # stopped early: never keep half a backup
+  return 1
+}
+
+tidb_snapshot() {
+  supports --init-command || { echo "== TiDB snapshot: not supported by this mysqldump" >> "$ERRORS"; return 1; }
+  attempt "TiDB snapshot" --skip-lock-tables --init-command="SET SESSION tidb_snapshot = NOW(6)"
+}
+
+if ! attempt "single snapshot, with events" --single-transaction --events \
+  && ! attempt "single snapshot" --single-transaction \
+  && ! tidb_snapshot \
+  && ! attempt "table by table" --skip-lock-tables; then
+  echo "The backup failed. What the database said:" >&2
+  cat "$ERRORS" >&2
   exit 1
 fi
 
